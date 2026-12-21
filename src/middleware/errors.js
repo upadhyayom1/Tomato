@@ -1,0 +1,25 @@
+function sendError(res, status, code, message) {
+  res.status(status).json({
+    error: { code, message, request_id: res.locals.requestId },
+  });
+}
+
+export function notFound(req, res) {
+  sendError(res, 404, 'NOT_FOUND', 'Route not found');
+}
+
+export function handleError(err, req, res, next) {
+  if (res.headersSent) return next(err);
+
+  switch (err.type) {
+    case 'entity.parse.failed':
+      return sendError(res, 400, 'INVALID_JSON', 'Malformed JSON body');
+    case 'entity.too.large':
+      return sendError(res, 413, 'BODY_TOO_LARGE', 'Request body too large');
+    case 'charset.unsupported':
+    case 'encoding.unsupported':
+      return sendError(res, 415, 'UNSUPPORTED_ENCODING', 'Unsupported body encoding');
+    default:
+      return sendError(res, 500, 'INTERNAL_ERROR', 'Internal server error');
+  }
+}
