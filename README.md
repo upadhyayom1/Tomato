@@ -2,7 +2,18 @@
 
 Express API and BullMQ worker for real-time food delivery dispatch. Use Node.js 22.13+ and npm.
 
+## Repository layout
+
+- `client/` contains the frontend work in progress.
+- `server/` contains the Express API, BullMQ worker, Prisma migrations and backend tests.
+
 ## Local setup
+
+Run all backend commands from `server/`. Set the working directory for both the API and worker deployments to `server/`.
+
+```sh
+cd server
+```
 
 Copy `.env.example` to `.env` and fill in `DATABASE_URL`, `DIRECT_URL` (for migrations), and `REDIS_URL`.
 
