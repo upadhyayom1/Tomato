@@ -1,4 +1,7 @@
+import { log } from '../logger.js';
+
 function sendError(res, status, code, message) {
+  log.requestError(res, status, code);
   res.status(status).json({
     error: { code, message, request_id: res.locals.requestId },
   });
@@ -9,7 +12,10 @@ export function notFound(req, res) {
 }
 
 export function handleError(err, req, res, next) {
-  if (res.headersSent) return next(err);
+  if (res.headersSent) {
+    log.requestError(res, 500, 'RESPONSE_INTERRUPTED');
+    return res.destroy();
+  }
 
   switch (err.type) {
     case 'entity.parse.failed':

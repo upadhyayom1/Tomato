@@ -1,0 +1,200 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  CUSTOMER
+  RESTAURANT
+  RIDER
+  ADMIN
+}
+
+enum OrderStatus {
+  PLACED
+  ACCEPTED
+  READY
+  PICKED_UP
+  DELIVERED
+  CANCELLED
+}
+
+enum PaymentStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+}
+
+enum OfferStatus {
+  PENDING
+  ACCEPTED
+  EXPIRED
+  REJECTED
+  CANCELLED
+}
+
+model User {
+  id         String      @id @default(uuid()) @db.Uuid
+  role       Role
+  customer   Customer?
+  restaurant Restaurant?
+  rider      Rider?
+  createdAt  DateTime    @default(now()) @db.Timestamptz
+}
+
+model Customer {
+  id     String  @id @db.Uuid
+  user   User    @relation(fields: [id], references: [id])
+  orders Order[]
+}
+
+model Restaurant {
+  id     String     @id @db.Uuid
+  user   User       @relation(fields: [id], references: [id])
+  lat    Float
+  lng    Float
+  menu   MenuItem[]
+  orders Order[]
+}
+
+model MenuItem {
+  id           String      @id @default(uuid()) @db.Uuid
+  restaurantId String      @db.Uuid
+  restaurant   Restaurant  @relation(fields: [restaurantId], references: [id])
+  name         String
+  price        Int
+  items        OrderItem[]
+
+  @@index([restaurantId])
+}
+
+model Rider {
+  id       String  @id @db.Uuid
+  user     User    @relation(fields: [id], references: [id])
+  capacity Int     @default(1)
+  reserved Int     @default(0)
+  active   Int     @default(0)
+  offers   Offer[]
+}
+
+model Order {
+  id           String             @id @default(uuid()) @db.Uuid
+  customerId   String             @db.Uuid
+  customer     Customer           @relation(fields: [customerId], references: [id])
+  restaurantId String             @db.Uuid
+  restaurant   Restaurant         @relation(fields: [restaurantId], references: [id])
+  dropLat      Float
+  dropLng      Float
+  total        Int
+  status       OrderStatus        @default(PLACED)
+  createdAt    DateTime           @default(now()) @db.Timestamptz
+  items        OrderItem[]
+  history      StatusChange[]
+  payment      Payment?
+  creation     IdempotencyRecord?
+  offers       Offer[]
+  events       OutboxEvent[]
+
+  @@unique([id, customerId])
+  @@index([customerId, createdAt])
+  @@index([restaurantId, status])
+  @@index([status, createdAt])
+}
+
+model OrderItem {
+  orderId    String   @db.Uuid
+  order      Order    @relation(fields: [orderId], references: [id])
+  menuItemId String   @db.Uuid
+  menuItem   MenuItem @relation(fields: [menuItemId], references: [id])
+  unitPrice  Int
+  quantity   Int
+
+  @@id([orderId, menuItemId])
+}
+
+model StatusChange {
+  id        String      @id @default(uuid()) @db.Uuid
+  orderId   String      @db.Uuid
+  order     Order       @relation(fields: [orderId], references: [id])
+  status    OrderStatus
+  createdAt DateTime    @default(now()) @db.Timestamptz
+
+  @@index([orderId, createdAt])
+}
+
+model IdempotencyRecord {
+  customerId  String @db.Uuid
+  key         String @db.VarChar(255)
+  fingerprint String
+  response    Json
+  orderId     String @db.Uuid
+  order       Order  @relation(fields: [orderId, customerId], references: [id, customerId])
+
+  @@id([customerId, key])
+  @@unique([orderId, customerId])
+}
+
+model Payment {
+  orderId String         @id @db.Uuid
+  order   Order          @relation(fields: [orderId], references: [id])
+  status  PaymentStatus  @default(PENDING)
+  events  PaymentEvent[]
+}
+
+model PaymentEvent {
+  id         String   @id
+  orderId    String   @db.Uuid
+  payment    Payment  @relation(fields: [orderId], references: [orderId])
+  type       String
+  amount     Int
+  receivedAt DateTime @default(now()) @db.Timestamptz
+
+  @@index([orderId])
+}
+
+model Offer {
+  id         String      @id @default(uuid()) @db.Uuid
+  orderId    String      @db.Uuid
+  order      Order       @relation(fields: [orderId], references: [id])
+  riderId    String      @db.Uuid
+  rider      Rider       @relation(fields: [riderId], references: [id])
+  status     OfferStatus @default(PENDING)
+  createdAt  DateTime    @default(now()) @db.Timestamptz
+  expiresAt  DateTime    @default(dbgenerated("now() + interval '30 seconds'")) @db.Timestamptz
+  assignment Assignment?
+
+  @@unique([id, orderId, riderId])
+  @@index([riderId, status, expiresAt])
+  @@index([status, expiresAt])
+  @@index([orderId, createdAt])
+}
+
+model Assignment {
+  offerId    String    @id @db.Uuid
+  orderId    String    @db.Uuid
+  riderId    String    @db.Uuid
+  offer      Offer     @relation(fields: [offerId, orderId, riderId], references: [id, orderId, riderId])
+  assignedAt DateTime  @default(now()) @db.Timestamptz
+  releasedAt DateTime? @db.Timestamptz
+
+  @@unique([offerId, orderId, riderId])
+  @@index([riderId, releasedAt])
+}
+
+model OutboxEvent {
+  id          String    @id @default(uuid()) @db.Uuid
+  orderId     String    @db.Uuid
+  order       Order     @relation(fields: [orderId], references: [id])
+  type        String
+  payload     Json
+  createdAt   DateTime  @default(now()) @db.Timestamptz
+  availableAt DateTime  @default(now()) @db.Timestamptz
+  leaseUntil  DateTime? @db.Timestamptz
+  publishedAt DateTime? @db.Timestamptz
+
+  @@index([publishedAt, availableAt])
+  @@index([orderId])
+}
