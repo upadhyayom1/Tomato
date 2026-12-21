@@ -91,6 +91,7 @@ async function start() {
   const dispatchWorker = createDispatchWorker({
     connection: dispatchWorkerConnection,
     prisma: database.prisma,
+    redis,
     concurrency: config.WORKER_CONCURRENCY,
   });
   const stopOutboxRelay = startOutboxRelay({

@@ -5,6 +5,7 @@ import {
 } from '../infrastructure/queues/dispatchQueue.js';
 import { DEFAULT_QUEUE_PREFIX } from '../infrastructure/queues/systemQueue.js';
 import { classifyErrorCode, log } from '../logger.js';
+import { findEligibleRidersForOrder } from '../modules/dispatch/candidates.js';
 import { expireSingleOffer } from '../modules/dispatch/reconciler.js';
 
 function getJobDurationMs(job) {
@@ -43,12 +44,43 @@ async function defaultOnOrderReady({ order }) {
 export function createDispatchWorker({
   connection,
   prisma,
+  redis,
+  city,
+  searchRadiusMeters,
+  pageSize,
+  maxScanCandidates,
+  maxRetries,
+  retryBackoffSeconds,
   concurrency = 5,
   prefix = DEFAULT_QUEUE_PREFIX,
-  onOrderReady = defaultOnOrderReady,
+  onOrderReady,
   onOfferExpire = (offerId, opts) => expireSingleOffer(prisma, offerId, opts),
 }) {
   let lastWorkerErrorCode = null;
+
+  const orderReadyHandler = onOrderReady ?? (redis
+    ? async ({ prisma: db, job, order }) => {
+      const payload = job.data?.payload ?? {};
+      return findEligibleRidersForOrder({
+        prisma: db,
+        redis,
+        city,
+        orderId: order.id,
+        restaurantId: order.restaurantId,
+        excludedRiderIds: Array.isArray(payload.excluded_rider_ids)
+          ? payload.excluded_rider_ids
+          : [],
+        round: Number.isInteger(payload.round) ? payload.round : 1,
+        retryAttempt: Number.isInteger(payload.retry_attempt) ? payload.retry_attempt : 0,
+        radiusMeters: searchRadiusMeters,
+        pageSize,
+        maxScanCandidates,
+        maxRetries,
+        retryBackoffSeconds,
+        jobId: job.id,
+      });
+    }
+    : defaultOnOrderReady);
 
   const worker = new Worker(
     DISPATCH_QUEUE,
@@ -73,7 +105,7 @@ export function createDispatchWorker({
           } else if (order.hasLiveOffer) {
             result = { outcome: 'skipped', reason: 'OFFER_PENDING' };
           } else {
-            result = await onOrderReady({ prisma, job, order });
+            result = await orderReadyHandler({ prisma, job, order });
           }
         }
       } else if (eventType === DISPATCH_EVENT_TYPES.OFFER_EXPIRE) {

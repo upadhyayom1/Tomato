@@ -117,6 +117,7 @@ For valid `payment.succeeded` events, it locks `Order` then `Payment`, rejects m
 - The worker runs an outbox relay (`ORDER_READY`, `OFFER_EXPIRE`) that claims due unpublished rows using `FOR UPDATE SKIP LOCKED` with recoverable PostgreSQL leases, enqueues to BullMQ with the outbox event UUID as the stable `jobId` outside the database transaction, marks published only if the lease is still current, and applies backoff on publish failure.
 - Every dispatch job rechecks current database state (skipping cancelled, non-`READY`, already-assigned, or live-offer orders), making duplicate deliveries safe even after Redis eviction or crashes between enqueue and acknowledgement.
 - A periodic reconciler expires overdue `PENDING` offers under the global lock order (`Order → Rider → Offer`), releases `reserved` exactly once, and re-enqueues stranded `READY` orders after a cooldown window.
+- Candidate selection searches `riders:{city}:geo` nearest-first within a configurable radius (`5000m` default), filters stale (`>= 60s`) and already-attempted riders for the round, batches capacity queries from PostgreSQL, expands the page past ineligible closer riders, breaks distance ties deterministically by `riderId`, and schedules bounded `ORDER_READY` retries (`5, 10, 20, 30, 60s`) via the outbox when no candidate qualifies.
 
 ## Authentication and admin provisioning
 

@@ -90,7 +90,7 @@ export async function cleanupStaleRiders(
   return Number(removed);
 }
 
-export async function findNearbyOnlineRiders(
+export async function findGeoCandidatesWithFreshness(
   redis,
   {
     city = DEFAULT_CITY,
@@ -117,7 +117,7 @@ export async function findNearbyOnlineRiders(
   );
 
   if (!Array.isArray(geoResults) || geoResults.length === 0) {
-    return [];
+    return { rawCount: 0, staleCount: 0, online: [] };
   }
 
   const riderIds = geoResults.map(entry => entry[0]);
@@ -126,33 +126,49 @@ export async function findNearbyOnlineRiders(
     nowMs !== undefined ? Promise.resolve(nowMs) : getServerTimeMs(redis),
   ]);
 
-  const candidates = [];
+  const online = [];
+  let staleCount = 0;
+
   for (let i = 0; i < geoResults.length; i += 1) {
     const [riderId, rawDistance] = geoResults[i];
     const rawScore = scores[i];
-    if (rawScore === null || rawScore === undefined) continue;
+    if (rawScore === null || rawScore === undefined) {
+      staleCount += 1;
+      continue;
+    }
 
     const observedAtMs = Number(rawScore);
-    const ageMs = Math.max(0, referenceNowMs - observedAtMs);
     // Online means age strictly below maxAgeMs (60 seconds).
-    if (referenceNowMs - observedAtMs >= maxAgeMs) continue;
+    if (referenceNowMs - observedAtMs >= maxAgeMs) {
+      staleCount += 1;
+      continue;
+    }
 
-    candidates.push({
+    online.push({
       riderId,
       distanceMeters: Number(rawDistance),
       observedAtMs,
-      ageMs,
+      ageMs: Math.max(0, referenceNowMs - observedAtMs),
     });
   }
 
-  candidates.sort((a, b) => {
+  online.sort((a, b) => {
     if (a.distanceMeters !== b.distanceMeters) {
       return a.distanceMeters - b.distanceMeters;
     }
     return a.riderId.localeCompare(b.riderId);
   });
 
-  return candidates;
+  return {
+    rawCount: geoResults.length,
+    staleCount,
+    online,
+  };
+}
+
+export async function findNearbyOnlineRiders(redis, options) {
+  const { online } = await findGeoCandidatesWithFreshness(redis, options);
+  return online;
 }
 
 export async function getRiderLocation(
