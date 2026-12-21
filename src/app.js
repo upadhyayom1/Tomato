@@ -3,9 +3,16 @@ import express from 'express';
 import swaggerUi from 'swagger-ui-express';
 import { log } from './logger.js';
 import { handleError, notFound } from './middleware/errors.js';
+import { createEvaluationRouter } from './modules/evaluation/routes.js';
+import { createCatalogRouter } from './modules/orders/catalog.js';
 import { openapi } from './openapi.js';
 
-export function createApp({ readinessCheck, tokenService } = {}) {
+export function createApp({
+  readinessCheck,
+  tokenService,
+  prisma,
+  enableEvalActors = false,
+} = {}) {
   const app = express();
   app.disable('x-powered-by');
   if (tokenService) {
@@ -57,6 +64,15 @@ export function createApp({ readinessCheck, tokenService } = {}) {
 
   app.get('/openapi.json', (req, res) => res.json(openapi));
   app.use('/docs', swaggerUi.serve, swaggerUi.setup(openapi));
+
+  if (prisma) {
+    app.use('/api/restaurants', createCatalogRouter({ prisma }));
+  }
+
+  // Only mount the evaluation actor hook when explicitly enabled by config.
+  if (enableEvalActors && prisma && tokenService) {
+    app.use('/api/eval', createEvaluationRouter({ prisma, tokenService }));
+  }
 
   app.use(notFound);
   app.use(handleError);

@@ -9,6 +9,10 @@ const portField = z.string().regex(/^\d+$/).transform(Number).pipe(z.int().min(1
 const nodeEnvField = z.enum(['development', 'test', 'production']).default('development');
 const poolMaxField = z.string().regex(/^\d+$/).transform(Number).pipe(z.int().min(1).max(50)).default(5);
 const concurrencyField = z.string().regex(/^\d+$/).transform(Number).pipe(z.int().min(1).max(100)).default(5);
+const evalActorsFlagField = z
+  .enum(['true', 'false'])
+  .default('false')
+  .transform(value => value === 'true');
 const jwtSecretField = z.string().min(MIN_JWT_SECRET_LENGTH);
 const jwtIssuerField = z.string().min(1).default(DEFAULT_JWT_ISSUER);
 const jwtAudienceField = z.string().min(1).default(DEFAULT_JWT_AUDIENCE);
@@ -88,6 +92,7 @@ const apiSchema = withProductionTlsCheck(z.object({
   JWT_ISSUER: jwtIssuerField,
   JWT_AUDIENCE: jwtAudienceField,
   JWT_TTL_SECONDS: jwtTtlSecondsField,
+  ENABLE_EVAL_ACTORS: evalActorsFlagField,
 }));
 
 const workerSchema = withProductionTlsCheck(z.object({
@@ -109,6 +114,7 @@ const FIELD_ERROR_CODES = new Map([
   ['JWT_ISSUER', 'INVALID_JWT_ISSUER'],
   ['JWT_AUDIENCE', 'INVALID_JWT_AUDIENCE'],
   ['JWT_TTL_SECONDS', 'INVALID_JWT_TTL_SECONDS'],
+  ['ENABLE_EVAL_ACTORS', 'INVALID_ENABLE_EVAL_ACTORS'],
 ]);
 
 export function configErrorCode(err) {

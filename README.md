@@ -34,6 +34,19 @@ Use `npm run dev` and `npm run worker:dev` for watch mode. In production (`NODE_
 - `JWT_ISSUER`: Optional JWT `iss` claim (default `tomato-live`).
 - `JWT_AUDIENCE`: Optional JWT `aud` claim (default `tomato-live-api`).
 - `JWT_TTL_SECONDS`: Optional JWT lifetime in seconds (default `3600`, range `60`–`86400`).
+- `ENABLE_EVAL_ACTORS`: `true` or `false` (default `false`). Must be `true` only on evaluation deployments to mount `POST /api/eval/actors`.
+
+## Evaluation actors and menu discovery
+
+When `ENABLE_EVAL_ACTORS=true`, `POST /api/eval/actors` creates independent riders, nearby restaurants (with seeded menu items), and customers, returning exact shapes `{ riders: [{ id, token, capacity }], restaurants: [{ id, token }], customers: [{ id, token }] }`. It never mints admin tokens and never inserts riders into Redis GEO—riders must send a real location ping to become available. When disabled, the route is not mounted (`404 NOT_FOUND`).
+
+```sh
+curl -X POST http://localhost:3000/api/eval/actors \
+  -H 'Content-Type: application/json' \
+  -d '{"riders":1,"restaurants":1,"customers":1,"near":{"lat":28.61,"lng":77.21},"rider_capacity":2}'
+```
+
+Discover seeded menu item IDs and server-owned prices (currency `INR`, integer minor units / paise) via `GET /api/restaurants/:id/menu`.
 
 ## Authentication and admin provisioning
 

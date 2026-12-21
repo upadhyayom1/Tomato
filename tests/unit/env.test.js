@@ -38,7 +38,20 @@ test('reads API and worker configs with defaults in development', () => {
     JWT_ISSUER: DEFAULT_JWT_ISSUER,
     JWT_AUDIENCE: DEFAULT_JWT_AUDIENCE,
     JWT_TTL_SECONDS: DEFAULT_JWT_TTL_SECONDS,
+    ENABLE_EVAL_ACTORS: false,
   });
+  expect(readApiConfig({
+    ...base,
+    PORT: '3000',
+    JWT_SECRET: TEST_JWT_SECRET,
+    ENABLE_EVAL_ACTORS: 'true',
+  }).ENABLE_EVAL_ACTORS).toBe(true);
+  expect(() => readApiConfig({
+    ...base,
+    PORT: '3000',
+    JWT_SECRET: TEST_JWT_SECRET,
+    ENABLE_EVAL_ACTORS: 'yes',
+  })).toThrow(/^Missing or invalid configuration: ENABLE_EVAL_ACTORS$/);
   expect(readAuthConfig({ JWT_SECRET: TEST_JWT_SECRET, UNRELATED: 'private' })).toEqual({
     JWT_SECRET: TEST_JWT_SECRET,
     JWT_ISSUER: DEFAULT_JWT_ISSUER,

@@ -52,6 +52,8 @@ function start() {
   const app = createApp({
     readinessCheck: createReadinessCheck({ database, redis }),
     tokenService,
+    prisma: database.prisma,
+    enableEvalActors: config.ENABLE_EVAL_ACTORS,
   });
 
   let shuttingDown = false;
