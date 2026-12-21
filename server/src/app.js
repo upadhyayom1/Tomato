@@ -5,6 +5,7 @@ import { log } from './logger.js';
 import { handleError, notFound } from './middleware/errors.js';
 import { createEvaluationRouter } from './modules/evaluation/routes.js';
 import { createCatalogRouter } from './modules/orders/catalog.js';
+import { createOrdersRouter } from './modules/orders/routes.js';
 import { openapi } from './openapi.js';
 
 export function createApp({
@@ -67,6 +68,10 @@ export function createApp({
 
   if (prisma) {
     app.use('/api/restaurants', createCatalogRouter({ prisma }));
+  }
+
+  if (prisma && tokenService) {
+    app.use('/api/orders', createOrdersRouter({ prisma, tokenService }));
   }
 
   // Only mount the evaluation actor hook when explicitly enabled by config.

@@ -88,6 +88,11 @@ curl -X POST http://localhost:3000/api/eval/actors \
 
 Discover seeded menu item IDs and server-owned prices (currency `INR`, integer minor units / paise) via `GET /api/restaurants/:id/menu`.
 
+## Orders
+
+- `POST /api/orders` (customer JWT + required `Idempotency-Key` header, 1–255 chars): computes totals from database menu prices (never trusting client prices), combines duplicate menu lines, rejects mixed restaurants and `Int` overflow, and atomically writes `Order` (`PLACED`), `OrderItem` price snapshots, initial `StatusChange`, and `Payment` (`PENDING`). Returns `201` with `id`, `status`, and `total` (`INR` minor units).
+- `GET /api/orders/:id` (owning customer, owning restaurant, actively assigned rider, or admin): scopes the database query by actor identity, returns `403` for unauthorized access to an existing order or `404` when absent, and restricts fields by role (`customer_id` is admin-only; `payment_status` is hidden from riders).
+
 ## Authentication and admin provisioning
 
 Protected routes require `Authorization: Bearer <token>`. Verification enforces `HS256`, expiry, `iss`, `aud`, UUID `sub`, and a valid `role` (`CUSTOMER`, `RESTAURANT`, `RIDER`, or `ADMIN`). Both authentication (`401`) and authorization (`403`) failures use the shared error envelope and log once through `log.requestError` without disclosing token values.

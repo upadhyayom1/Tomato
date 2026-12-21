@@ -1,0 +1,38 @@
+import express from 'express';
+import { createAuthenticate, requireRole } from '../auth/middleware.js';
+import { ROLES } from '../auth/roles.js';
+import { createOrder, getOrderForActor } from './service.js';
+import {
+  validateCreateOrderInput,
+  validateIdempotencyKey,
+  validateOrderId,
+} from './validation.js';
+
+export function createOrdersRouter({ prisma, tokenService }) {
+  const router = express.Router();
+  const authenticate = createAuthenticate(tokenService);
+
+  router.post('/', authenticate, requireRole(ROLES.CUSTOMER), async (req, res) => {
+    const idempotencyKey = validateIdempotencyKey(req.get('Idempotency-Key'));
+    const input = validateCreateOrderInput(req.body);
+    const order = await createOrder({
+      prisma,
+      customerId: req.actor.id,
+      input,
+      idempotencyKey,
+    });
+    res.status(201).json(order);
+  });
+
+  router.get('/:id', authenticate, async (req, res) => {
+    const orderId = validateOrderId(req.params.id);
+    const order = await getOrderForActor({
+      prisma,
+      actor: req.actor,
+      orderId,
+    });
+    res.status(200).json(order);
+  });
+
+  return router;
+}

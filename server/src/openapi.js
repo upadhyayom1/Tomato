@@ -217,6 +217,118 @@ export const openapi = {
         },
       },
     },
+    '/api/orders': {
+      post: {
+        summary: 'Create a placed order priced from database menu snapshots',
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          {
+            name: 'Idempotency-Key',
+            in: 'header',
+            required: true,
+            schema: { type: 'string', minLength: 1, maxLength: 255 },
+          },
+        ],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                additionalProperties: false,
+                required: ['restaurant_id', 'items', 'dropoff'],
+                properties: {
+                  restaurant_id: { type: 'string', format: 'uuid' },
+                  items: {
+                    type: 'array',
+                    minItems: 1,
+                    maxItems: 100,
+                    items: {
+                      type: 'object',
+                      additionalProperties: false,
+                      required: ['menu_item_id', 'quantity'],
+                      properties: {
+                        menu_item_id: { type: 'string', format: 'uuid' },
+                        quantity: { type: 'integer', minimum: 1 },
+                      },
+                    },
+                  },
+                  dropoff: {
+                    type: 'object',
+                    additionalProperties: false,
+                    required: ['lat', 'lng'],
+                    properties: {
+                      lat: { type: 'number', minimum: -90, maximum: 90 },
+                      lng: { type: 'number', minimum: -180, maximum: 180 },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          201: {
+            description: 'Order created with PENDING payment and initial PLACED history',
+            headers: {
+              'X-Request-Id': { schema: { type: 'string', format: 'uuid' } },
+            },
+            content: {
+              'application/json': {
+                schema: { $ref: '#/components/schemas/CreatedOrder' },
+              },
+            },
+          },
+          400: {
+            description: 'Invalid payload, missing Idempotency-Key, mixed restaurants, or overflow',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } },
+          },
+          401: { $ref: '#/components/responses/Unauthorized' },
+          403: { $ref: '#/components/responses/Forbidden' },
+          404: {
+            description: 'Restaurant not found',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } },
+          },
+        },
+      },
+    },
+    '/api/orders/{id}': {
+      get: {
+        summary: 'Retrieve an order scoped to the owning customer, restaurant, assigned rider, or admin',
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          {
+            name: 'id',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        responses: {
+          200: {
+            description: 'Order details filtered by caller role',
+            headers: {
+              'X-Request-Id': { schema: { type: 'string', format: 'uuid' } },
+            },
+            content: {
+              'application/json': {
+                schema: { $ref: '#/components/schemas/OrderDetail' },
+              },
+            },
+          },
+          400: {
+            description: 'Invalid order ID',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } },
+          },
+          401: { $ref: '#/components/responses/Unauthorized' },
+          403: { $ref: '#/components/responses/Forbidden' },
+          404: {
+            description: 'Order not found',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } },
+          },
+        },
+      },
+    },
   },
   components: {
     securitySchemes: {
@@ -257,6 +369,86 @@ export const openapi = {
         properties: {
           database: { type: 'string', enum: ['ok', 'down', 'unconfigured'] },
           redis: { type: 'string', enum: ['ok', 'down', 'unconfigured'] },
+        },
+      },
+      CreatedOrder: {
+        type: 'object',
+        required: ['id', 'status', 'total', 'currency', 'restaurant_id', 'dropoff', 'items', 'payment_status', 'created_at'],
+        properties: {
+          id: { type: 'string', format: 'uuid' },
+          status: { type: 'string', enum: ['PLACED', 'ACCEPTED', 'READY', 'PICKED_UP', 'DELIVERED', 'CANCELLED'] },
+          total: { type: 'integer', minimum: 1 },
+          currency: { type: 'string', enum: ['INR'] },
+          restaurant_id: { type: 'string', format: 'uuid' },
+          dropoff: {
+            type: 'object',
+            required: ['lat', 'lng'],
+            properties: { lat: { type: 'number' }, lng: { type: 'number' } },
+          },
+          items: {
+            type: 'array',
+            items: {
+              type: 'object',
+              required: ['menu_item_id', 'name', 'unit_price', 'quantity'],
+              properties: {
+                menu_item_id: { type: 'string', format: 'uuid' },
+                name: { type: 'string' },
+                unit_price: { type: 'integer', minimum: 1 },
+                quantity: { type: 'integer', minimum: 1 },
+              },
+            },
+          },
+          payment_status: { type: 'string', enum: ['PENDING', 'SUCCEEDED', 'FAILED'] },
+          created_at: { type: 'string', format: 'date-time' },
+        },
+      },
+      OrderDetail: {
+        type: 'object',
+        required: ['id', 'status', 'total', 'currency', 'restaurant_id', 'pickup', 'dropoff', 'items', 'assigned_rider_id', 'history', 'created_at'],
+        properties: {
+          id: { type: 'string', format: 'uuid' },
+          status: { type: 'string', enum: ['PLACED', 'ACCEPTED', 'READY', 'PICKED_UP', 'DELIVERED', 'CANCELLED'] },
+          total: { type: 'integer', minimum: 1 },
+          currency: { type: 'string', enum: ['INR'] },
+          restaurant_id: { type: 'string', format: 'uuid' },
+          customer_id: { type: 'string', format: 'uuid' },
+          pickup: {
+            type: 'object',
+            required: ['lat', 'lng'],
+            properties: { lat: { type: 'number' }, lng: { type: 'number' } },
+          },
+          dropoff: {
+            type: 'object',
+            required: ['lat', 'lng'],
+            properties: { lat: { type: 'number' }, lng: { type: 'number' } },
+          },
+          items: {
+            type: 'array',
+            items: {
+              type: 'object',
+              required: ['menu_item_id', 'name', 'unit_price', 'quantity'],
+              properties: {
+                menu_item_id: { type: 'string', format: 'uuid' },
+                name: { type: 'string' },
+                unit_price: { type: 'integer', minimum: 1 },
+                quantity: { type: 'integer', minimum: 1 },
+              },
+            },
+          },
+          assigned_rider_id: { type: 'string', format: 'uuid', nullable: true },
+          payment_status: { type: 'string', enum: ['PENDING', 'SUCCEEDED', 'FAILED'], nullable: true },
+          history: {
+            type: 'array',
+            items: {
+              type: 'object',
+              required: ['status', 'at'],
+              properties: {
+                status: { type: 'string' },
+                at: { type: 'string', format: 'date-time' },
+              },
+            },
+          },
+          created_at: { type: 'string', format: 'date-time' },
         },
       },
       ErrorResponse: {
