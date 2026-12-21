@@ -1,11 +1,12 @@
 import express from 'express';
 import { createAuthenticate, requireRole } from '../auth/middleware.js';
 import { ROLES } from '../auth/roles.js';
-import { createOrder, getOrderForActor } from './service.js';
+import { createOrder, getOrderForActor, transitionOrderStatus } from './service.js';
 import {
   validateCreateOrderInput,
   validateIdempotencyKey,
   validateOrderId,
+  validateStatusTransitionInput,
 } from './validation.js';
 
 export function createOrdersRouter({ prisma, tokenService }) {
@@ -35,6 +36,18 @@ export function createOrdersRouter({ prisma, tokenService }) {
       orderId,
     });
     res.status(200).json(order);
+  });
+
+  router.post('/:id/status', authenticate, async (req, res) => {
+    const orderId = validateOrderId(req.params.id);
+    const { targetStatus } = validateStatusTransitionInput(req.body);
+    const result = await transitionOrderStatus({
+      prisma,
+      actor: req.actor,
+      orderId,
+      targetStatus,
+    });
+    res.status(200).json(result);
   });
 
   return router;

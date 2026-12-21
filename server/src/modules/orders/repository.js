@@ -141,3 +141,68 @@ export function findOrderExists(db, orderId) {
     select: { id: true },
   });
 }
+
+export async function lockOrderForTransition(tx, orderId) {
+  const rows = await tx.$queryRaw`
+    SELECT id, "customerId", "restaurantId", total, status
+    FROM "Order"
+    WHERE id = ${orderId}::uuid
+    FOR UPDATE
+  `;
+  return rows[0] ?? null;
+}
+
+export async function lockPaymentForOrder(tx, orderId) {
+  const rows = await tx.$queryRaw`
+    SELECT "orderId", status
+    FROM "Payment"
+    WHERE "orderId" = ${orderId}::uuid
+    FOR UPDATE
+  `;
+  return rows[0] ?? null;
+}
+
+export function findActiveAssignmentForOrder(tx, orderId) {
+  return tx.assignment.findFirst({
+    where: { orderId, releasedAt: null },
+    select: { offerId: true, orderId: true, riderId: true },
+  });
+}
+
+export async function applyOrderStatusTransition(tx, { orderId, previousStatus, nextStatus }) {
+  const updated = await tx.order.update({
+    where: { id: orderId },
+    data: { status: nextStatus },
+    select: { id: true, status: true, total: true },
+  });
+
+  const history = await tx.statusChange.create({
+    data: { orderId, status: nextStatus },
+    select: { createdAt: true },
+  });
+
+  const eventType = nextStatus === 'READY' ? 'ORDER_READY' : 'ORDER_STATUS_CHANGED';
+  const outboxEvent = await tx.outboxEvent.create({
+    data: {
+      orderId,
+      type: eventType,
+      payload: {
+        order_id: orderId,
+        previous_status: previousStatus,
+        status: nextStatus,
+        occurred_at: history.createdAt.toISOString(),
+      },
+    },
+    select: { id: true, type: true },
+  });
+
+  return {
+    id: updated.id,
+    status: updated.status,
+    previous_status: previousStatus,
+    total: updated.total,
+    updated_at: history.createdAt.toISOString(),
+    outbox_event_id: outboxEvent.id,
+    outbox_event_type: outboxEvent.type,
+  };
+}

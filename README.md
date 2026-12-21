@@ -94,6 +94,11 @@ Discover seeded menu item IDs and server-owned prices (currency `INR`, integer m
 
 - `POST /api/orders` (customer JWT + required `Idempotency-Key` header, 1–255 chars): computes totals from database menu prices (never trusting client prices), combines duplicate menu lines, rejects mixed restaurants and `Int` overflow, and atomically writes `Order` (`PLACED`), `OrderItem` price snapshots, initial `StatusChange`, `Payment` (`PENDING`), and `IdempotencyRecord` (scoped per customer/key with a SHA-256 fingerprint of normalized intent). Matching retries return the saved `201` creation response with `Idempotency-Replayed: true` even after status or menu price changes; conflicting payloads return `409 IDEMPOTENCY_KEY_REUSED`. Concurrent duplicates are resolved by the `(customerId, key)` primary key after rolling back the losing transaction.
 - `GET /api/orders/:id` (owning customer, owning restaurant, actively assigned rider, or admin): scopes the database query by actor identity, returns `403` for unauthorized access to an existing order or `404` when absent, and restricts fields by role (`customer_id` is admin-only; `payment_status` is hidden from riders).
+- `POST /api/orders/:id/status`: locks `Order` (`FOR UPDATE`), checks ownership/assignment and explicit transition rules, writes `StatusChange` and an `OutboxEvent` (`ORDER_READY` for `READY`, `ORDER_STATUS_CHANGED` otherwise) in the same transaction with no synchronous dispatch.
+  - `PLACED → ACCEPTED`: owning restaurant only, requires `Payment.status = SUCCEEDED` (`409 PAYMENT_REQUIRED` if unpaid).
+  - `ACCEPTED → READY`: owning restaurant only.
+  - `READY → PICKED_UP → DELIVERED`: actively assigned rider only.
+  - Cancellation: customer while `PLACED`; owning restaurant while `PLACED` or `ACCEPTED`; admin while `PLACED`, `ACCEPTED`, or `READY`. `DELIVERED` and `CANCELLED` are terminal.
 
 ## Payment webhooks
 

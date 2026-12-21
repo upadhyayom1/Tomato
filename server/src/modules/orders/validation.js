@@ -14,6 +14,10 @@ const idempotencyKeySchema = z
 
 const orderIdSchema = z.uuid();
 
+const statusTransitionSchema = z.strictObject({
+  status: z.enum(['ACCEPTED', 'READY', 'PICKED_UP', 'DELIVERED', 'CANCELLED']),
+});
+
 const createOrderSchema = z.strictObject({
   restaurant_id: z.uuid(),
   items: z
@@ -48,6 +52,17 @@ export function validateOrderId(rawId) {
     throw AppError.badRequest('INVALID_INPUT', 'Invalid order id');
   }
   return parsed.data;
+}
+
+export function validateStatusTransitionInput(body) {
+  const parsed = statusTransitionSchema.safeParse(body);
+  if (!parsed.success) {
+    throw AppError.badRequest(
+      'INVALID_INPUT',
+      'Invalid status transition payload',
+    );
+  }
+  return { targetStatus: parsed.data.status };
 }
 
 export function normalizeOrderItems(items) {

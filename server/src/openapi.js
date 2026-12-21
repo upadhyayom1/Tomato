@@ -334,6 +334,81 @@ export const openapi = {
         },
       },
     },
+    '/api/orders/{id}/status': {
+      post: {
+        summary: 'Transition order state under row lock and record history plus outbox event',
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          {
+            name: 'id',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                additionalProperties: false,
+                required: ['status'],
+                properties: {
+                  status: {
+                    type: 'string',
+                    enum: ['ACCEPTED', 'READY', 'PICKED_UP', 'DELIVERED', 'CANCELLED'],
+                  },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          200: {
+            description: 'Order status updated and durable outbox event written',
+            headers: {
+              'X-Request-Id': { schema: { type: 'string', format: 'uuid' } },
+            },
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['id', 'status', 'previous_status', 'total', 'updated_at'],
+                  properties: {
+                    id: { type: 'string', format: 'uuid' },
+                    status: {
+                      type: 'string',
+                      enum: ['ACCEPTED', 'READY', 'PICKED_UP', 'DELIVERED', 'CANCELLED'],
+                    },
+                    previous_status: {
+                      type: 'string',
+                      enum: ['PLACED', 'ACCEPTED', 'READY', 'PICKED_UP'],
+                    },
+                    total: { type: 'integer', minimum: 1 },
+                    updated_at: { type: 'string', format: 'date-time' },
+                  },
+                },
+              },
+            },
+          },
+          400: {
+            description: 'Invalid order ID or status payload',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } },
+          },
+          401: { $ref: '#/components/responses/Unauthorized' },
+          403: { $ref: '#/components/responses/Forbidden' },
+          404: {
+            description: 'Order not found',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } },
+          },
+          409: {
+            description: 'Illegal transition, terminal state, or unpaid order acceptance',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } },
+          },
+        },
+      },
+    },
     '/api/payments/webhook': {
       post: {
         summary: 'Verify a signed payment.succeeded webhook and mark the order payment SUCCEEDED',

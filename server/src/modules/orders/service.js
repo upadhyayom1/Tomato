@@ -1,13 +1,18 @@
 import { AppError } from '../../errors/appError.js';
 import { presentCreatedOrder, presentOrderForRole } from './presenter.js';
 import {
+  applyOrderStatusTransition,
   createOrderRecords,
+  findActiveAssignmentForOrder,
   findIdempotencyRecord,
   findMenuItemsByIds,
   findOrderExists,
   findOrderForActor,
   findRestaurantById,
+  lockOrderForTransition,
+  lockPaymentForOrder,
 } from './repository.js';
+import { resolveTransition } from './transitions.js';
 import { MAX_PG_INT, computeOrderFingerprint } from './validation.js';
 
 function idempotencyConflictError() {
@@ -160,4 +165,51 @@ export async function getOrderForActor({ prisma, actor, orderId }) {
   }
 
   return presentOrderForRole(order, actor.role);
+}
+
+export async function transitionOrderStatus({ prisma, actor, orderId, targetStatus }) {
+  return prisma.$transaction(async tx => {
+    // Follow global lock order: Order first, then Payment/Offer/Assignment as needed.
+    const order = await lockOrderForTransition(tx, orderId);
+    if (!order) {
+      throw AppError.notFound('NOT_FOUND', 'Order not found');
+    }
+
+    const activeAssignment = await findActiveAssignmentForOrder(tx, orderId);
+    const rule = resolveTransition({
+      actor,
+      order: {
+        customerId: order.customerId,
+        restaurantId: order.restaurantId,
+        status: order.status,
+        assignedRiderId: activeAssignment?.riderId ?? null,
+      },
+      targetStatus,
+    });
+
+    if (rule.requiresPaid) {
+      const payment = await lockPaymentForOrder(tx, orderId);
+      if (!payment || payment.status !== 'SUCCEEDED') {
+        throw AppError.conflict(
+          'PAYMENT_REQUIRED',
+          'Order payment must succeed before acceptance',
+        );
+      }
+    }
+
+    // Slot release for DELIVERED / CANCELLED with live offers is added in Modules 14-15.
+    const result = await applyOrderStatusTransition(tx, {
+      orderId,
+      previousStatus: order.status,
+      nextStatus: targetStatus,
+    });
+
+    return {
+      id: result.id,
+      status: result.status,
+      previous_status: result.previous_status,
+      total: result.total,
+      updated_at: result.updated_at,
+    };
+  });
 }
