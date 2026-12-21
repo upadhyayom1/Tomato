@@ -80,8 +80,8 @@ export function createApp({
     app.use('/api/orders', createOrdersRouter({ prisma, tokenService }));
   }
 
-  if (redis && tokenService) {
-    app.use('/api/riders', createRidersRouter({ redis, tokenService, city }));
+  if ((redis || prisma) && tokenService) {
+    app.use('/api/riders', createRidersRouter({ redis, prisma, tokenService, city }));
   }
 
   if (prisma && paymentWebhookSecret) {

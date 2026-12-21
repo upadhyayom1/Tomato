@@ -118,6 +118,7 @@ For valid `payment.succeeded` events, it locks `Order` then `Payment`, rejects m
 - Every dispatch job rechecks current database state (skipping cancelled, non-`READY`, already-assigned, or live-offer orders), making duplicate deliveries safe even after Redis eviction or crashes between enqueue and acknowledgement.
 - A periodic reconciler expires overdue `PENDING` offers under the global lock order (`Order → Rider → Offer`), releases `reserved` exactly once, and re-enqueues stranded `READY` orders after a cooldown window.
 - Candidate selection searches `riders:{city}:geo` nearest-first within a configurable radius (`5000m` default), filters stale (`>= 60s`) and already-attempted riders for the round, batches capacity queries from PostgreSQL, expands the page past ineligible closer riders, breaks distance ties deterministically by `riderId`, and schedules bounded `ORDER_READY` retries (`5, 10, 20, 30, 60s`) via the outbox when no candidate qualifies.
+- Offer creation locks `Order` then candidate `Rider` (`FOR UPDATE`), rechecks `READY`, no active assignment, no pending offer, and free capacity, increments `Rider.reserved`, inserts a `PENDING` `Offer` with a fresh 30-second PostgreSQL `clock_timestamp()` deadline, and writes a durable `OFFER_EXPIRE` outbox row at `availableAt = expiresAt` in the same transaction. On rider contention, the worker releases locks and tries the next candidate. Riders inspect unexpired pending offers via `GET /api/riders/:id/offers` (`{ offers: [{ offer_id, order_id }] }`).
 
 ## Authentication and admin provisioning
 

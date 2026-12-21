@@ -547,6 +547,51 @@ export const openapi = {
         },
       },
     },
+    '/api/riders/{id}/offers': {
+      get: {
+        summary: 'List unexpired pending delivery offers for the authenticated rider',
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          {
+            name: 'id',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        responses: {
+          200: {
+            description: 'Unexpired pending offers',
+            headers: {
+              'X-Request-Id': { schema: { type: 'string', format: 'uuid' } },
+            },
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['offers'],
+                  properties: {
+                    offers: {
+                      type: 'array',
+                      items: {
+                        type: 'object',
+                        required: ['offer_id', 'order_id'],
+                        properties: {
+                          offer_id: { type: 'string', format: 'uuid' },
+                          order_id: { type: 'string', format: 'uuid' },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+          401: { $ref: '#/components/responses/Unauthorized' },
+          403: { $ref: '#/components/responses/Forbidden' },
+        },
+      },
+    },
   },
   components: {
     securitySchemes: {

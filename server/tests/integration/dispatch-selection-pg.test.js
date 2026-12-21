@@ -246,8 +246,8 @@ describe.skipIf(!available)('nearest eligible rider selection on PostgreSQL + Re
       await relayDueOutboxEvents({ prisma: database.prisma, queue });
       const job = await queue.getJob(retryEvent.id);
       const result = await job.waitUntilFinished(queueEvents, 5000);
-      expect(result.outcome).toBe('selected');
-      expect(result.candidate.riderId).toBe(riderId);
+      expect(result.outcome).toBe('offer_created');
+      expect(result.offer.riderId).toBe(riderId);
     } finally {
       await worker.close();
     }

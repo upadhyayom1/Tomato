@@ -5,7 +5,7 @@ import {
 } from '../infrastructure/queues/dispatchQueue.js';
 import { DEFAULT_QUEUE_PREFIX } from '../infrastructure/queues/systemQueue.js';
 import { classifyErrorCode, log } from '../logger.js';
-import { findEligibleRidersForOrder } from '../modules/dispatch/candidates.js';
+import { dispatchOrderWithOffers } from '../modules/dispatch/offers.js';
 import { expireSingleOffer } from '../modules/dispatch/reconciler.js';
 
 function getJobDurationMs(job) {
@@ -49,6 +49,7 @@ export function createDispatchWorker({
   searchRadiusMeters,
   pageSize,
   maxScanCandidates,
+  offerTtlSeconds,
   maxRetries,
   retryBackoffSeconds,
   concurrency = 5,
@@ -61,7 +62,7 @@ export function createDispatchWorker({
   const orderReadyHandler = onOrderReady ?? (redis
     ? async ({ prisma: db, job, order }) => {
       const payload = job.data?.payload ?? {};
-      return findEligibleRidersForOrder({
+      return dispatchOrderWithOffers({
         prisma: db,
         redis,
         city,
@@ -75,6 +76,7 @@ export function createDispatchWorker({
         radiusMeters: searchRadiusMeters,
         pageSize,
         maxScanCandidates,
+        offerTtlSeconds,
         maxRetries,
         retryBackoffSeconds,
         jobId: job.id,
