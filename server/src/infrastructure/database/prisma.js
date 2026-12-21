@@ -4,6 +4,15 @@ import pg from 'pg';
 import { classifyErrorCode, log } from '../../logger.js';
 import { withTimeout } from '../timeouts.js';
 
+function shouldSetUtcStartupOption(connectionString) {
+  try {
+    // Neon's PgBouncer pooler already uses UTC and can reject arbitrary startup `options`.
+    return !new URL(connectionString).hostname.includes('-pooler.');
+  } catch {
+    return false;
+  }
+}
+
 export function createDatabase({
   connectionString,
   poolMax = 5,
@@ -11,12 +20,17 @@ export function createDatabase({
   idleTimeoutMillis = 30000,
   pingTimeoutMillis = 2000,
 }) {
-  const pool = new pg.Pool({
+  const poolConfig = {
     connectionString,
     max: poolMax,
     connectionTimeoutMillis,
     idleTimeoutMillis,
-  });
+  };
+  // @prisma/adapter-pg serializes JS Dates without offset; pin non-pooled sessions to UTC.
+  if (shouldSetUtcStartupOption(connectionString)) {
+    poolConfig.options = '-c timezone=UTC';
+  }
+  const pool = new pg.Pool(poolConfig);
 
   let closed = false;
 

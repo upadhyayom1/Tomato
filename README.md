@@ -112,6 +112,12 @@ For valid `payment.succeeded` events, it locks `Order` then `Payment`, rejects m
 - Online freshness is strictly `< 60s` (`ageMs < 60_000`). Candidate searches (`GEOSEARCH ... ASC`) always recheck last-seen scores in batch and break equal distances deterministically by `riderId`.
 - The worker runs an atomic stale-cleanup Lua script every 15 seconds that rechecks each rider's `seen` score before removing from both sets, so concurrent fresh pings are never evicted. Redis outages return `503 REDIS_UNAVAILABLE`.
 
+## Reliable dispatch queue
+
+- The worker runs an outbox relay (`ORDER_READY`, `OFFER_EXPIRE`) that claims due unpublished rows using `FOR UPDATE SKIP LOCKED` with recoverable PostgreSQL leases, enqueues to BullMQ with the outbox event UUID as the stable `jobId` outside the database transaction, marks published only if the lease is still current, and applies backoff on publish failure.
+- Every dispatch job rechecks current database state (skipping cancelled, non-`READY`, already-assigned, or live-offer orders), making duplicate deliveries safe even after Redis eviction or crashes between enqueue and acknowledgement.
+- A periodic reconciler expires overdue `PENDING` offers under the global lock order (`Order → Rider → Offer`), releases `reserved` exactly once, and re-enqueues stranded `READY` orders after a cooldown window.
+
 ## Authentication and admin provisioning
 
 Protected routes require `Authorization: Bearer <token>`. Verification enforces `HS256`, expiry, `iss`, `aud`, UUID `sub`, and a valid `role` (`CUSTOMER`, `RESTAURANT`, `RIDER`, or `ADMIN`). Both authentication (`401`) and authorization (`403`) failures use the shared error envelope and log once through `log.requestError` without disclosing token values.

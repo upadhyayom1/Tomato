@@ -1,13 +1,18 @@
 import { configErrorCode, readWorkerConfig } from './config/env.js';
 import { createDatabase } from './infrastructure/database/prisma.js';
+import { createDispatchQueue } from './infrastructure/queues/dispatchQueue.js';
 import {
   checkNoEvictionPolicy,
   closeRedisClient,
   createApiRedisClient,
+  createQueueClient,
   createWorkerRedisClient,
 } from './infrastructure/redis/client.js';
 import { classifyErrorCode, log } from './logger.js';
+import { startOutboxRelay } from './modules/dispatch/outbox.js';
+import { startDispatchReconciler } from './modules/dispatch/reconciler.js';
 import { startStaleRiderCleanup } from './modules/riders/cleanup.js';
+import { createDispatchWorker } from './workers/dispatch.js';
 import { createSystemCheckWorker } from './workers/systemCheck.js';
 
 const SHUTDOWN_TIMEOUT_MS = 10000;
@@ -27,7 +32,9 @@ async function start() {
     poolMax: config.DB_POOL_MAX,
   });
   const redis = createApiRedisClient(config.REDIS_URL);
+  const queueConnection = createQueueClient(config.REDIS_URL);
   const workerConnection = createWorkerRedisClient(config.REDIS_URL);
+  const dispatchWorkerConnection = createWorkerRedisClient(config.REDIS_URL);
 
   let policyChecked = false;
   redis.once('ready', () => {
@@ -58,13 +65,40 @@ async function start() {
         code: classifyErrorCode(err, 'REDIS_UNAVAILABLE'),
       });
     }),
+    queueConnection.connect().catch(err => {
+      log.warn('worker.startup_dependency_check_failed', {
+        dependency: 'redis',
+        role: 'queue',
+        code: classifyErrorCode(err, 'REDIS_UNAVAILABLE'),
+      });
+    }),
+    dispatchWorkerConnection.connect().catch(err => {
+      log.warn('worker.startup_dependency_check_failed', {
+        dependency: 'redis',
+        role: 'worker',
+        code: classifyErrorCode(err, 'REDIS_UNAVAILABLE'),
+      });
+    }),
   ]);
 
+  const dispatchQueue = createDispatchQueue(queueConnection);
   const worker = createSystemCheckWorker({
     connection: workerConnection,
     concurrency: config.WORKER_CONCURRENCY,
     database,
     redis,
+  });
+  const dispatchWorker = createDispatchWorker({
+    connection: dispatchWorkerConnection,
+    prisma: database.prisma,
+    concurrency: config.WORKER_CONCURRENCY,
+  });
+  const stopOutboxRelay = startOutboxRelay({
+    prisma: database.prisma,
+    queue: dispatchQueue,
+  });
+  const stopDispatchReconciler = startDispatchReconciler({
+    prisma: database.prisma,
   });
   const stopStaleCleanup = startStaleRiderCleanup({ redis });
 
@@ -86,10 +120,15 @@ async function start() {
     timer.unref?.();
 
     try {
+      stopOutboxRelay();
+      stopDispatchReconciler();
       stopStaleCleanup();
-      await worker.close();
+      await Promise.allSettled([worker.close(), dispatchWorker.close()]);
+      await dispatchQueue.close();
       await Promise.allSettled([
+        closeRedisClient(dispatchWorkerConnection),
         closeRedisClient(workerConnection),
+        closeRedisClient(queueConnection),
         closeRedisClient(redis),
         database.close(),
       ]);
