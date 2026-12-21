@@ -1,33 +1,73 @@
 # Tomato Live
 
-Module 01 provides the Express API foundation. Use Node.js 22.13+ and npm.
+Express API and BullMQ worker for real-time food delivery dispatch. Use Node.js 22.13+ and npm.
+
+## Local setup
+
+Copy `.env.example` to `.env` and fill in `DATABASE_URL`, `DIRECT_URL` (for migrations), and `REDIS_URL`.
 
 ```sh
 npm ci
+npm run db:generate
 npm test
-PORT=3000 npm start
+npm start
 ```
 
-Alternatively, set PORT in a local .env file and run npm run dev for watch mode.
-Only PORT is required at this stage. The database and queue are planned for later modules.
+Run the worker in a second terminal:
 
-- [GET /health](http://localhost:3000/health) checks HTTP process liveness.
+```sh
+npm run worker
+```
+
+Use `npm run dev` and `npm run worker:dev` for watch mode. In production (`NODE_ENV=production`), `REDIS_URL` must use `rediss://` (TLS 1.2+ with certificate verification enabled).
+
+## Environment variables
+
+- `PORT`: HTTP port for the API (`1`–`65535`).
+- `NODE_ENV`: `development` (default), `test`, or `production`.
+- `DATABASE_URL`: PostgreSQL connection string (Neon pooled URL at runtime).
+- `DIRECT_URL`: Direct PostgreSQL connection string used only by Prisma CLI migrations (`npm run db:migrate`).
+- `REDIS_URL`: Native Redis protocol URL (`redis://` locally, `rediss://` in production). A REST-only token is insufficient for BullMQ.
+- `DB_POOL_MAX`: Optional `pg.Pool` max connections per process (default `5`, range `1`–`50`).
+- `WORKER_CONCURRENCY`: Optional BullMQ worker concurrency (default `5`, range `1`–`100`).
+
+## Endpoints
+
+- [GET /health](http://localhost:3000/health) checks HTTP process liveness only.
+- [GET /ready](http://localhost:3000/ready) checks PostgreSQL and Redis connectivity. Returns `200` when both are reachable or `503` with per-dependency status (`ok`, `down`, or `unconfigured`) and the shared error envelope.
 - [Swagger UI](http://localhost:3000/docs) documents implemented endpoints.
 - [OpenAPI JSON](http://localhost:3000/openapi.json) exposes the contract.
 
-Every response includes X-Request-Id. API errors include the same ID in
+Every response includes `X-Request-Id`. API errors include the same ID in
 `{"error":{"code":"NOT_FOUND","message":"Route not found","request_id":"…"}}`.
 
-The Express app is separate from the listening server so integration tests can
-exercise the middleware on an ephemeral port without starting the production process.
+The Express app factory (`createApp` in `src/app.js`) is separate from `src/server.js` so integration tests can exercise routes and middleware without opening production connections.
+
+## Worker and queue verification
+
+Dedicated ioredis connections isolate each workload role:
+
+- `command`: bounded retries (`maxRetriesPerRequest: 2`, `enableOfflineQueue: false`, `commandTimeout: 2000`) for API commands and readiness probes.
+- `queue`: bounded retries (`maxRetriesPerRequest: 2`, `enableOfflineQueue: false`, `commandTimeout: 3000`) for BullMQ producers.
+- `worker`: blocking-safe (`maxRetriesPerRequest: null`, `enableOfflineQueue: true`) for BullMQ workers and `QueueEvents`.
+- `subscriber`: dedicated Pub/Sub connection (`maxRetriesPerRequest: null`).
+
+The Redis deployment backing BullMQ should use `maxmemory-policy noeviction`. The worker verifies this at startup when `CONFIG GET` is permitted and warns safely if eviction is enabled or unverified.
+
+With the worker running (or stopped to test delayed recovery):
+
+```sh
+npm run queue:test-job -- --wait
+npm run queue:test-job -- --delay 5000
+```
+
+Both `src/server.js` and `src/worker.js` handle `SIGTERM` and `SIGINT` with a single-flight graceful shutdown: stop accepting new HTTP requests or jobs, drain in-flight work (10s timeout), then close Redis clients and the Prisma/PostgreSQL pool.
 
 ## Logging
 
-Use src/logger.js once at the boundary handling a failure. Throw errors from
-services and let the Express error middleware log them. JSON lines go to stdout
-for info and stderr for warnings (4xx) and errors (5xx or startup failures).
-Match request_id with X-Request-Id. Use fixed event names and error codes.
-Keep raw exceptions, bodies, URLs, credentials and headers out of logs.
+Use `src/logger.js` once at the boundary handling a failure. Throw errors from services and let the Express error middleware (`log.requestError`) or BullMQ worker boundary (`log.workerError`) log them. JSON lines go to stdout for `info` and stderr for `warn` and `error`.
+
+Allowed structured fields are fixed: `time`, `level`, `event`, `code`, `request_id`, `status`, `method`, `port`, `dependency`, `role`, `queue`, `job_id`, `attempt`, `duration_ms`, `signal`, `concurrency`, and `policy`. Runtime error codes are mapped through an explicit allowlist (`classifyErrorCode`) so raw exceptions, URLs, credentials, bodies, tokens, and headers never enter logs.
 
 ## Data model
 
@@ -41,11 +81,11 @@ written in the same transaction as the business change.
 ## Database checks
 
 Run `npm run db:validate` and `npm run db:generate` after schema changes.
-Run `npm run test:db` on macOS or Linux with initdb, pg_ctl and psql on PATH.
+Run `npm run test:db` on macOS or Linux with `initdb`, `pg_ctl` and `psql` on `PATH`.
 It creates a temporary PostgreSQL cluster, applies the migration, exercises
 constraints, rolls back the fixtures and stops the cluster. No Neon account is
-needed for these tests. For deployment, use the direct Neon URL in DIRECT_URL
-for `npm run db:migrate` and reserve the pooled DATABASE_URL for runtime.
+needed for these tests. For deployment, use the direct Neon URL in `DIRECT_URL`
+for `npm run db:migrate` and reserve the pooled `DATABASE_URL` for runtime.
 
 Amounts are integer minor units. The SQL migration adds checks and partial
 unique indexes. Review future migrations for these guards. The capacity check

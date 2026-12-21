@@ -1,25 +1,64 @@
 import { randomUUID } from 'node:crypto';
 import express from 'express';
 import swaggerUi from 'swagger-ui-express';
+import { log } from './logger.js';
 import { handleError, notFound } from './middleware/errors.js';
 import { openapi } from './openapi.js';
 
-export const app = express();
-app.disable('x-powered-by');
+export function createApp({ readinessCheck } = {}) {
+  const app = express();
+  app.disable('x-powered-by');
 
-app.use((req, res, next) => {
-  res.locals.requestId = randomUUID();
-  res.set('X-Request-Id', res.locals.requestId);
-  next();
-});
+  app.use((req, res, next) => {
+    res.locals.requestId = randomUUID();
+    res.set('X-Request-Id', res.locals.requestId);
+    next();
+  });
 
-// Payment signatures cover the exact bytes, including whitespace.
-app.post('/api/payments/webhook', express.raw({ type: 'application/json', inflate: false }));
-app.use(express.json());
+  // Payment signatures cover the exact bytes, including whitespace.
+  app.post('/api/payments/webhook', express.raw({ type: 'application/json', inflate: false }));
+  app.use(express.json());
 
-app.get('/health', (req, res) => res.json({ status: 'ok' }));
-app.get('/openapi.json', (req, res) => res.json(openapi));
-app.use('/docs', swaggerUi.serve, swaggerUi.setup(openapi));
+  app.get('/health', (req, res) => res.json({ status: 'ok' }));
+  app.get('/ready', async (req, res) => {
+    if (!readinessCheck) {
+      log.requestError(res, 503, 'READINESS_NOT_CONFIGURED');
+      return res.status(503).json({
+        status: 'not_ready',
+        dependencies: { database: 'unconfigured', redis: 'unconfigured' },
+        error: {
+          code: 'READINESS_NOT_CONFIGURED',
+          message: 'Readiness checks are not configured',
+          request_id: res.locals.requestId,
+        },
+      });
+    }
 
-app.use(notFound);
-app.use(handleError);
+    const result = await readinessCheck();
+    if (result.ok) {
+      return res.status(200).json({ status: 'ready', dependencies: result.dependencies });
+    }
+
+    const code = result.code || 'DEPENDENCY_UNAVAILABLE';
+    log.requestError(res, 503, code);
+    return res.status(503).json({
+      status: 'not_ready',
+      dependencies: result.dependencies,
+      error: {
+        code,
+        message: 'One or more required dependencies are unavailable',
+        request_id: res.locals.requestId,
+      },
+    });
+  });
+
+  app.get('/openapi.json', (req, res) => res.json(openapi));
+  app.use('/docs', swaggerUi.serve, swaggerUi.setup(openapi));
+
+  app.use(notFound);
+  app.use(handleError);
+
+  return app;
+}
+
+export const app = createApp();

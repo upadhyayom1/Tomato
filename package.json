@@ -9,6 +9,9 @@
   "scripts": {
     "start": "node --env-file-if-exists=.env src/server.js",
     "dev": "node --watch --env-file-if-exists=.env src/server.js",
+    "worker": "node --env-file-if-exists=.env src/worker.js",
+    "worker:dev": "node --watch --env-file-if-exists=.env src/worker.js",
+    "queue:test-job": "node --env-file-if-exists=.env scripts/enqueue-test-job.js",
     "test": "vitest run",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate deploy",
@@ -18,8 +21,10 @@
   "dependencies": {
     "@prisma/adapter-pg": "^7.10.1",
     "@prisma/client": "^7.10.1",
+    "bullmq": "^6.9.0",
     "dotenv": "^18.0.10",
     "express": "^5.3.0",
+    "ioredis": "^6.2.0",
     "pg": "^8.23.1",
     "swagger-ui-express": "^5.0.1",
     "zod": "^4.6.7"

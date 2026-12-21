@@ -1,8 +1,88 @@
-// Only pass stable event names and codes here. Never serialize a request or exception.
-function write(level, event, { code, requestId, status, method, port } = {}) {
+// Explicit allowlist of known runtime error codes so raw messages never enter logs.
+const KNOWN_ERROR_CODES = new Map([
+  ['ECONNREFUSED', 'CONNECTION_REFUSED'],
+  ['ECONNRESET', 'CONNECTION_RESET'],
+  ['ETIMEDOUT', 'CONNECTION_TIMEOUT'],
+  ['ENOTFOUND', 'HOST_NOT_FOUND'],
+  ['EAI_AGAIN', 'DNS_TEMPORARY_FAILURE'],
+  ['EPIPE', 'BROKEN_PIPE'],
+  ['EADDRINUSE', 'PORT_IN_USE'],
+  ['ERR_TLS_CERT_ALTNAME_INVALID', 'TLS_HOST_MISMATCH'],
+  ['DEPTH_ZERO_SELF_SIGNED_CERT', 'TLS_CERT_INVALID'],
+  ['SELF_SIGNED_CERT_IN_CHAIN', 'TLS_CERT_INVALID'],
+  ['CERT_HAS_EXPIRED', 'TLS_CERT_EXPIRED'],
+  ['UNABLE_TO_VERIFY_LEAF_SIGNATURE', 'TLS_CERT_INVALID'],
+  ['TIMEOUT', 'TIMEOUT'],
+  ['DATABASE_UNAVAILABLE', 'DATABASE_UNAVAILABLE'],
+  ['REDIS_UNAVAILABLE', 'REDIS_UNAVAILABLE'],
+  ['CONFIG_UNAVAILABLE', 'CONFIG_UNAVAILABLE'],
+  ['08000', 'DATABASE_CONNECTION_ERROR'],
+  ['08001', 'DATABASE_CONNECTION_ERROR'],
+  ['08003', 'DATABASE_CONNECTION_ERROR'],
+  ['08006', 'DATABASE_CONNECTION_ERROR'],
+  ['28P01', 'DATABASE_AUTH_FAILED'],
+  ['3D000', 'DATABASE_NOT_FOUND'],
+  ['53300', 'DATABASE_TOO_MANY_CONNECTIONS'],
+  ['57P01', 'DATABASE_SHUTDOWN'],
+  ['57P02', 'DATABASE_SHUTDOWN'],
+  ['57P03', 'DATABASE_STARTING'],
+]);
+
+export function classifyErrorCode(err, fallback = 'INTERNAL_ERROR') {
+  const rawCode = typeof err?.code === 'string' ? err.code : '';
+  if (KNOWN_ERROR_CODES.has(rawCode)) return KNOWN_ERROR_CODES.get(rawCode);
+
+  const message = typeof err?.message === 'string' ? err.message : '';
+  if (message.startsWith('NOAUTH')) return 'REDIS_AUTH_REQUIRED';
+  if (message.startsWith('WRONGPASS')) return 'REDIS_AUTH_FAILED';
+  if (message.startsWith('NOPERM')) return 'CONFIG_UNAVAILABLE';
+  if (message.startsWith('READONLY')) return 'REDIS_READONLY';
+  if (message.includes('Command timed out')) return 'TIMEOUT';
+  if (message.includes('Connection is closed')) return 'CONNECTION_CLOSED';
+  if (message.includes('Stream isn\'t writeable')) return 'CONNECTION_CLOSED';
+
+  return fallback;
+}
+
+// Only pass stable event names, codes, and allowlisted scalars. Never serialize requests or exceptions.
+function write(
+  level,
+  event,
+  {
+    code,
+    requestId,
+    status,
+    method,
+    port,
+    dependency,
+    role,
+    queue,
+    jobId,
+    attempt,
+    durationMs,
+    signal,
+    concurrency,
+    policy,
+  } = {},
+) {
   const line = JSON.stringify({
-    time: new Date().toISOString(), level, event, code,
-    request_id: requestId, status, method, port,
+    time: new Date().toISOString(),
+    level,
+    event,
+    code,
+    request_id: requestId,
+    status,
+    method,
+    port,
+    dependency,
+    role,
+    queue,
+    job_id: jobId,
+    attempt,
+    duration_ms: durationMs,
+    signal,
+    concurrency,
+    policy,
   });
   if (level === 'info') console.log(line);
   else console.error(line);
@@ -10,10 +90,17 @@ function write(level, event, { code, requestId, status, method, port } = {}) {
 
 export const log = {
   info: (event, fields) => write('info', event, fields),
+  warn: (event, fields) => write('warn', event, fields),
   error: (event, fields) => write('error', event, fields),
   requestError(res, status, code) {
     write(status < 500 ? 'warn' : 'error', 'http.request_failed', {
-      requestId: res.locals.requestId, method: res.req.method, status, code,
+      requestId: res.locals.requestId,
+      method: res.req.method,
+      status,
+      code,
     });
+  },
+  workerError(event, { queue, role = 'worker', jobId, attempt, durationMs, code } = {}) {
+    write('error', event, { queue, role, jobId, attempt, durationMs, code });
   },
 };
