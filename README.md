@@ -106,6 +106,12 @@ Discover seeded menu item IDs and server-owned prices (currency `INR`, integer m
 
 For valid `payment.succeeded` events, it locks `Order` then `Payment`, rejects mismatched amounts (`400 PAYMENT_AMOUNT_MISMATCH`), duplicate event IDs (`409 DUPLICATE_PAYMENT_EVENT`), already-succeeded payments (`409 PAYMENT_ALREADY_SUCCEEDED`), and non-`PLACED` orders (`409 ORDER_NOT_PAYABLE`). Recording the event and marking `Payment.status = SUCCEEDED` happen atomically while leaving `Order.status` as `PLACED`.
 
+## Live rider locations
+
+- `POST /api/riders/:id/location` (same rider JWT): validates `lat` within Redis GEO Web Mercator bounds (`[-85.05112878, 85.05112878]`) and `lng` within `[-180, 180]`, then runs an atomic Lua script updating `riders:{city}:geo` (`GEOADD` in `lng, lat` order), `riders:{city}:seen` (`ZADD` server time in ms), and publishing to `riders:{city}:updates`.
+- Online freshness is strictly `< 60s` (`ageMs < 60_000`). Candidate searches (`GEOSEARCH ... ASC`) always recheck last-seen scores in batch and break equal distances deterministically by `riderId`.
+- The worker runs an atomic stale-cleanup Lua script every 15 seconds that rechecks each rider's `seen` score before removing from both sets, so concurrent fresh pings are never evicted. Redis outages return `503 REDIS_UNAVAILABLE`.
+
 ## Authentication and admin provisioning
 
 Protected routes require `Authorization: Bearer <token>`. Verification enforces `HS256`, expiry, `iss`, `aud`, UUID `sub`, and a valid `role` (`CUSTOMER`, `RESTAURANT`, `RIDER`, or `ADMIN`). Both authentication (`401`) and authorization (`403`) failures use the shared error envelope and log once through `log.requestError` without disclosing token values.

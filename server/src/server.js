@@ -53,6 +53,7 @@ function start() {
     readinessCheck: createReadinessCheck({ database, redis }),
     tokenService,
     prisma: database.prisma,
+    redis,
     enableEvalActors: config.ENABLE_EVAL_ACTORS,
     paymentWebhookSecret: config.PAYMENT_WEBHOOK_SECRET,
     paymentWebhookToleranceSeconds: config.PAYMENT_WEBHOOK_TOLERANCE_SECONDS,

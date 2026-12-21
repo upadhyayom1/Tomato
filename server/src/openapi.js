@@ -485,6 +485,68 @@ export const openapi = {
         },
       },
     },
+    '/api/riders/{id}/location': {
+      post: {
+        summary: 'Update the authenticated rider position atomically in Redis GEO and last-seen index',
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          {
+            name: 'id',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                additionalProperties: false,
+                required: ['lat', 'lng'],
+                properties: {
+                  lat: { type: 'number', minimum: -85.05112878, maximum: 85.05112878 },
+                  lng: { type: 'number', minimum: -180, maximum: 180 },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          200: {
+            description: 'Location recorded and published for live tracking',
+            headers: {
+              'X-Request-Id': { schema: { type: 'string', format: 'uuid' } },
+            },
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['rider_id', 'status', 'observed_at', 'online_window_seconds'],
+                  properties: {
+                    rider_id: { type: 'string', format: 'uuid' },
+                    status: { type: 'string', enum: ['online'] },
+                    observed_at: { type: 'string', format: 'date-time' },
+                    online_window_seconds: { type: 'integer', enum: [60] },
+                  },
+                },
+              },
+            },
+          },
+          400: {
+            description: 'Invalid coordinates or unexpected fields',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } },
+          },
+          401: { $ref: '#/components/responses/Unauthorized' },
+          403: { $ref: '#/components/responses/Forbidden' },
+          503: {
+            description: 'Redis location store unavailable',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } },
+          },
+        },
+      },
+    },
   },
   components: {
     securitySchemes: {

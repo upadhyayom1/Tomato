@@ -7,6 +7,7 @@ import {
   createWorkerRedisClient,
 } from './infrastructure/redis/client.js';
 import { classifyErrorCode, log } from './logger.js';
+import { startStaleRiderCleanup } from './modules/riders/cleanup.js';
 import { createSystemCheckWorker } from './workers/systemCheck.js';
 
 const SHUTDOWN_TIMEOUT_MS = 10000;
@@ -65,6 +66,7 @@ async function start() {
     database,
     redis,
   });
+  const stopStaleCleanup = startStaleRiderCleanup({ redis });
 
   let shuttingDown = false;
 
@@ -84,6 +86,7 @@ async function start() {
     timer.unref?.();
 
     try {
+      stopStaleCleanup();
       await worker.close();
       await Promise.allSettled([
         closeRedisClient(workerConnection),

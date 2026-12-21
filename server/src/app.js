@@ -7,12 +7,15 @@ import { createEvaluationRouter } from './modules/evaluation/routes.js';
 import { createCatalogRouter } from './modules/orders/catalog.js';
 import { createOrdersRouter } from './modules/orders/routes.js';
 import { createPaymentsRouter } from './modules/payments/routes.js';
+import { createRidersRouter } from './modules/riders/routes.js';
 import { openapi } from './openapi.js';
 
 export function createApp({
   readinessCheck,
   tokenService,
   prisma,
+  redis,
+  city,
   enableEvalActors = false,
   paymentWebhookSecret,
   paymentWebhookToleranceSeconds,
@@ -75,6 +78,10 @@ export function createApp({
 
   if (prisma && tokenService) {
     app.use('/api/orders', createOrdersRouter({ prisma, tokenService }));
+  }
+
+  if (redis && tokenService) {
+    app.use('/api/riders', createRidersRouter({ redis, tokenService, city }));
   }
 
   if (prisma && paymentWebhookSecret) {
