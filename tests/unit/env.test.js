@@ -1,12 +1,18 @@
 import { expect, test } from 'vitest';
 import {
+  DEFAULT_JWT_AUDIENCE,
+  DEFAULT_JWT_ISSUER,
+  DEFAULT_JWT_TTL_SECONDS,
   configErrorCode,
   readApiConfig,
+  readAuthConfig,
   readConfig,
   readDatabaseConfig,
   readRedisConfig,
   readWorkerConfig,
 } from '../../src/config/env.js';
+
+const TEST_JWT_SECRET = 'a-very-long-test-jwt-secret-of-32-plus-chars';
 
 test('reads the port without exposing unrelated variables', () => {
   expect(readConfig({ PORT: '3000', SECRET: 'private' })).toEqual({ PORT: 3000 });
@@ -22,13 +28,26 @@ test('reads API and worker configs with defaults in development', () => {
     REDIS_URL: 'redis://127.0.0.1:6379',
     UNRELATED: 'private',
   };
-  expect(readApiConfig({ ...base, PORT: '3000' })).toEqual({
+  expect(readApiConfig({ ...base, PORT: '3000', JWT_SECRET: TEST_JWT_SECRET })).toEqual({
     PORT: 3000,
     NODE_ENV: 'development',
     DATABASE_URL: base.DATABASE_URL,
     REDIS_URL: base.REDIS_URL,
     DB_POOL_MAX: 5,
+    JWT_SECRET: TEST_JWT_SECRET,
+    JWT_ISSUER: DEFAULT_JWT_ISSUER,
+    JWT_AUDIENCE: DEFAULT_JWT_AUDIENCE,
+    JWT_TTL_SECONDS: DEFAULT_JWT_TTL_SECONDS,
   });
+  expect(readAuthConfig({ JWT_SECRET: TEST_JWT_SECRET, UNRELATED: 'private' })).toEqual({
+    JWT_SECRET: TEST_JWT_SECRET,
+    JWT_ISSUER: DEFAULT_JWT_ISSUER,
+    JWT_AUDIENCE: DEFAULT_JWT_AUDIENCE,
+    JWT_TTL_SECONDS: DEFAULT_JWT_TTL_SECONDS,
+  });
+  expect(() => readAuthConfig({ JWT_SECRET: 'too-short-secret' })).toThrow(
+    /^Missing or invalid configuration: JWT_SECRET$/,
+  );
   expect(readWorkerConfig(base)).toEqual({
     NODE_ENV: 'development',
     DATABASE_URL: base.DATABASE_URL,

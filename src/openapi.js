@@ -74,6 +74,37 @@ export const openapi = {
     },
   },
   components: {
+    securitySchemes: {
+      bearerAuth: {
+        type: 'http',
+        scheme: 'bearer',
+        bearerFormat: 'JWT',
+      },
+    },
+    responses: {
+      Unauthorized: {
+        description: 'Missing, expired, or invalid bearer token',
+        headers: {
+          'X-Request-Id': { schema: { type: 'string', format: 'uuid' } },
+        },
+        content: {
+          'application/json': {
+            schema: { $ref: '#/components/schemas/ErrorResponse' },
+          },
+        },
+      },
+      Forbidden: {
+        description: 'Authenticated actor lacks role or resource ownership',
+        headers: {
+          'X-Request-Id': { schema: { type: 'string', format: 'uuid' } },
+        },
+        content: {
+          'application/json': {
+            schema: { $ref: '#/components/schemas/ErrorResponse' },
+          },
+        },
+      },
+    },
     schemas: {
       DependencyStatus: {
         type: 'object',

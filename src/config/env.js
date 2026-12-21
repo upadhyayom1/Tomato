@@ -1,9 +1,23 @@
 import { z } from 'zod';
 
+export const DEFAULT_JWT_ISSUER = 'tomato-live';
+export const DEFAULT_JWT_AUDIENCE = 'tomato-live-api';
+export const DEFAULT_JWT_TTL_SECONDS = 3600;
+export const MIN_JWT_SECRET_LENGTH = 32;
+
 const portField = z.string().regex(/^\d+$/).transform(Number).pipe(z.int().min(1).max(65535));
 const nodeEnvField = z.enum(['development', 'test', 'production']).default('development');
 const poolMaxField = z.string().regex(/^\d+$/).transform(Number).pipe(z.int().min(1).max(50)).default(5);
 const concurrencyField = z.string().regex(/^\d+$/).transform(Number).pipe(z.int().min(1).max(100)).default(5);
+const jwtSecretField = z.string().min(MIN_JWT_SECRET_LENGTH);
+const jwtIssuerField = z.string().min(1).default(DEFAULT_JWT_ISSUER);
+const jwtAudienceField = z.string().min(1).default(DEFAULT_JWT_AUDIENCE);
+const jwtTtlSecondsField = z
+  .string()
+  .regex(/^\d+$/)
+  .transform(Number)
+  .pipe(z.int().min(60).max(86400))
+  .default(DEFAULT_JWT_TTL_SECONDS);
 
 function isValidUrlProtocol(value, allowedProtocols) {
   try {
@@ -35,12 +49,6 @@ function parseOrThrow(schema, env) {
   return result.data;
 }
 
-const basePortSchema = z.object({ PORT: portField });
-const databaseSchema = z.object({
-  DATABASE_URL: databaseUrlField,
-  DB_POOL_MAX: poolMaxField,
-});
-
 function withProductionTlsCheck(schema) {
   return schema.superRefine((data, ctx) => {
     if (data.NODE_ENV === 'production' && !data.REDIS_URL.startsWith('rediss://')) {
@@ -53,6 +61,18 @@ function withProductionTlsCheck(schema) {
   });
 }
 
+const basePortSchema = z.object({ PORT: portField });
+const databaseSchema = z.object({
+  DATABASE_URL: databaseUrlField,
+  DB_POOL_MAX: poolMaxField,
+});
+const authSchema = z.object({
+  JWT_SECRET: jwtSecretField,
+  JWT_ISSUER: jwtIssuerField,
+  JWT_AUDIENCE: jwtAudienceField,
+  JWT_TTL_SECONDS: jwtTtlSecondsField,
+});
+
 const redisSchema = withProductionTlsCheck(z.object({
   NODE_ENV: nodeEnvField,
   REDIS_URL: redisUrlField,
@@ -64,6 +84,10 @@ const apiSchema = withProductionTlsCheck(z.object({
   DATABASE_URL: databaseUrlField,
   REDIS_URL: redisUrlField,
   DB_POOL_MAX: poolMaxField,
+  JWT_SECRET: jwtSecretField,
+  JWT_ISSUER: jwtIssuerField,
+  JWT_AUDIENCE: jwtAudienceField,
+  JWT_TTL_SECONDS: jwtTtlSecondsField,
 }));
 
 const workerSchema = withProductionTlsCheck(z.object({
@@ -81,6 +105,10 @@ const FIELD_ERROR_CODES = new Map([
   ['REDIS_URL', 'INVALID_REDIS_URL'],
   ['DB_POOL_MAX', 'INVALID_DB_POOL_MAX'],
   ['WORKER_CONCURRENCY', 'INVALID_WORKER_CONCURRENCY'],
+  ['JWT_SECRET', 'INVALID_JWT_SECRET'],
+  ['JWT_ISSUER', 'INVALID_JWT_ISSUER'],
+  ['JWT_AUDIENCE', 'INVALID_JWT_AUDIENCE'],
+  ['JWT_TTL_SECONDS', 'INVALID_JWT_TTL_SECONDS'],
 ]);
 
 export function configErrorCode(err) {
@@ -103,6 +131,10 @@ export function readDatabaseConfig(env) {
 
 export function readRedisConfig(env) {
   return parseOrThrow(redisSchema, env);
+}
+
+export function readAuthConfig(env) {
+  return parseOrThrow(authSchema, env);
 }
 
 export function readApiConfig(env) {

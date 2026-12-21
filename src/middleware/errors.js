@@ -1,3 +1,4 @@
+import { AppError } from '../errors/appError.js';
 import { log } from '../logger.js';
 
 function sendError(res, status, code, message) {
@@ -15,6 +16,10 @@ export function handleError(err, req, res, next) {
   if (res.headersSent) {
     log.requestError(res, 500, 'RESPONSE_INTERRUPTED');
     return res.destroy();
+  }
+
+  if (err instanceof AppError) {
+    return sendError(res, err.status, err.code, err.message);
   }
 
   switch (err.type) {

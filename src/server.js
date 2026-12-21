@@ -4,6 +4,7 @@ import { createDatabase } from './infrastructure/database/prisma.js';
 import { createReadinessCheck } from './infrastructure/readiness.js';
 import { closeRedisClient, createApiRedisClient } from './infrastructure/redis/client.js';
 import { classifyErrorCode, log } from './logger.js';
+import { createTokenService } from './modules/auth/tokens.js';
 
 const SHUTDOWN_TIMEOUT_MS = 10000;
 
@@ -41,8 +42,16 @@ function start() {
     });
   });
 
+  const tokenService = createTokenService({
+    secret: config.JWT_SECRET,
+    issuer: config.JWT_ISSUER,
+    audience: config.JWT_AUDIENCE,
+    ttlSeconds: config.JWT_TTL_SECONDS,
+  });
+
   const app = createApp({
     readinessCheck: createReadinessCheck({ database, redis }),
+    tokenService,
   });
 
   let shuttingDown = false;

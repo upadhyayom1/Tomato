@@ -30,6 +30,21 @@ Use `npm run dev` and `npm run worker:dev` for watch mode. In production (`NODE_
 - `REDIS_URL`: Native Redis protocol URL (`redis://` locally, `rediss://` in production). A REST-only token is insufficient for BullMQ.
 - `DB_POOL_MAX`: Optional `pg.Pool` max connections per process (default `5`, range `1`–`50`).
 - `WORKER_CONCURRENCY`: Optional BullMQ worker concurrency (default `5`, range `1`–`100`).
+- `JWT_SECRET`: Secret used to sign and verify HS256 JWTs (minimum 32 characters).
+- `JWT_ISSUER`: Optional JWT `iss` claim (default `tomato-live`).
+- `JWT_AUDIENCE`: Optional JWT `aud` claim (default `tomato-live-api`).
+- `JWT_TTL_SECONDS`: Optional JWT lifetime in seconds (default `3600`, range `60`–`86400`).
+
+## Authentication and admin provisioning
+
+Protected routes require `Authorization: Bearer <token>`. Verification enforces `HS256`, expiry, `iss`, `aud`, UUID `sub`, and a valid `role` (`CUSTOMER`, `RESTAURANT`, `RIDER`, or `ADMIN`). Both authentication (`401`) and authorization (`403`) failures use the shared error envelope and log once through `log.requestError` without disclosing token values.
+
+No public endpoint mints admin tokens. Provision an admin user and expiring JWT privately:
+
+```sh
+npm run admin:provision
+npm run admin:provision -- --ttl 3600
+```
 
 ## Endpoints
 

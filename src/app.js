@@ -5,9 +5,12 @@ import { log } from './logger.js';
 import { handleError, notFound } from './middleware/errors.js';
 import { openapi } from './openapi.js';
 
-export function createApp({ readinessCheck } = {}) {
+export function createApp({ readinessCheck, tokenService } = {}) {
   const app = express();
   app.disable('x-powered-by');
+  if (tokenService) {
+    app.locals.tokenService = tokenService;
+  }
 
   app.use((req, res, next) => {
     res.locals.requestId = randomUUID();
