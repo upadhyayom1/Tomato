@@ -4,10 +4,39 @@ Express API and BullMQ worker for real-time food delivery dispatch. Use Node.js 
 
 ## Repository layout
 
-- `client/` contains the frontend work in progress.
+- `client/` contains the Vite frontend with four interactive demo roles.
 - `server/` contains the Express API, BullMQ worker, Prisma migrations and backend tests.
 
-## Local setup
+## Frontend
+
+From the repository root, run the client independently.
+
+```sh
+cd client
+npm ci
+npm run dev
+```
+
+Open the address printed by Vite. Use the sun or moon to change themes.
+Choose **Customer → Order food** to place a demo order. Switch to **Restaurant**
+to accept it and mark it ready, then **Rider** to accept, pick up and deliver.
+**Admin** shows active orders and bikes on an illustrative map of Bengaluru.
+Click an order to inspect it or highlight its route. Use the avatar to reset.
+
+The switcher is a demo, not authentication. Orders, payments, notifications,
+ETAs and bike movement are simulated in this browser. Use fictional addresses.
+The client saves the demo state in local storage. Trend lines and prior totals
+use sample history. Order help reads local facts without a model call.
+
+**Order food → Load menu** calls the Express restaurant menu endpoint with a
+restaurant UUID. The Vite dev proxy targets http://localhost:3000 by default.
+Set TOMATO_API_URL when starting Vite to override it. The sample menu works
+without any services. Checkout stays local even with a connected menu.
+
+Run `npm test` for the client rules and `npm run build` to create `client/dist`.
+Serve that directory at the origin root and route /api to Express in production.
+
+## Backend setup
 
 Run all backend commands from `server/`. Set the working directory for both the API and worker deployments to `server/`.
 

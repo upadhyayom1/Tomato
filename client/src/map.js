@@ -27,28 +27,42 @@ const streets = [
   'M566 179 L612 219 L615 301 L568 355 L492 380 M692 550 L754 429 L806 440 L982 453',
 ];
 const labels = [
-  [90,125,'Gandhi Nagar'],[304,58,'Vasanth Nagar'],[535,64,'Shivaji Nagar'],
-  [831,126,'Ulsoor'],[308,227,'Cubbon Park'],[553,321,'Ashok Nagar'],
-  [132,398,'Chickpet'],[356,453,'Richmond Town'],[729,475,'Neelasandra'],
-  [866,315,'Domlur'],[110,254,'Majestic'],[665,262,'MG Road'],
+  [90, 125, 'Gandhi Nagar'],
+  [304, 58, 'Vasanth Nagar'],
+  [535, 64, 'Shivaji Nagar'],
+  [831, 126, 'Ulsoor'],
+  [308, 227, 'Cubbon Park'],
+  [553, 321, 'Ashok Nagar'],
+  [132, 398, 'Chickpet'],
+  [356, 453, 'Richmond Town'],
+  [729, 475, 'Neelasandra'],
+  [866, 315, 'Domlur'],
+  [110, 254, 'Majestic'],
+  [665, 262, 'MG Road'],
 ];
 function baseMap() {
   // Districts use different street angles, clipped where their boundaries meet.
   const districts = [
-    ['0,0 375,0 388,140 255,201 0,249',-19],['375,0 641,0 646,166 471,178 388,140',14],
-    ['641,0 960,0 960,200 780,245 700,190 646,166',-13],
-    ['0,249 255,201 252,337 199,444 0,520',21],['255,201 388,140 471,178 529,231 492,380 397,344 252,337',-12],
-    ['471,178 646,166 700,190 780,245 775,298 665,332 615,301 529,231',31],
-    ['199,444 252,337 397,344 492,380 589,395 535,540 0,540 0,520',-5],
-    ['492,380 529,231 615,301 665,332 775,298 821,333 754,540 535,540 589,395',10],
-    ['780,245 960,200 960,540 754,540 821,333 775,298',-22],
+    ['0,0 375,0 388,140 255,201 0,249', -19],
+    ['375,0 641,0 646,166 471,178 388,140', 14],
+    ['641,0 960,0 960,200 780,245 700,190 646,166', -13],
+    ['0,249 255,201 252,337 199,444 0,520', 21],
+    ['255,201 388,140 471,178 529,231 492,380 397,344 252,337', -12],
+    ['471,178 646,166 700,190 780,245 775,298 665,332 615,301 529,231', 31],
+    ['199,444 252,337 397,344 492,380 589,395 535,540 0,540 0,520', -5],
+    ['492,380 529,231 615,301 665,332 775,298 821,333 754,540 535,540 589,395', 10],
+    ['780,245 960,200 960,540 754,540 821,333 775,298', -22],
   ];
-  const blocks = districts.map(([points,angle],i) => `
-    <pattern id="grid${i}" width="105" height="86" patternUnits="userSpaceOnUse" patternTransform="rotate(${angle}) scale(${0.82 + i%3*0.13})">
+  const blocks = districts
+    .map(
+      ([points, angle], i) => `
+    <pattern id="grid${i}" width="105" height="86" patternUnits="userSpaceOnUse" patternTransform="rotate(${angle}) scale(${0.82 + (i % 3) * 0.13})">
       <path d="M0 0H105V86H0Z M24 0V86 M68 0V86 M0 38H105 M24 17H68 M68 62H105 M45 38V86 M0 70H24" fill="none" stroke="var(--lane)" stroke-width="2"/>
       <path d="M6 4H18V32H6Z M74 5h24v12H74Z M29 21h34v11H29Z M49 44h14v37H49Z M4 42h14v23H4Z" fill="var(--block)"/>
-    </pattern><polygon points="${points}" fill="url(#grid${i})"/>`).join('');
-  const roads = [...routes,...streets].join(' ');
+    </pattern><polygon points="${points}" fill="url(#grid${i})"/>`,
+    )
+    .join('');
+  const roads = [...routes, ...streets].join(' ');
   return `<svg class="streets" viewBox="0 0 960 540" preserveAspectRatio="none" aria-hidden="true">
     ${blocks}
     <g fill="var(--park)">
@@ -60,12 +74,12 @@ function baseMap() {
     </g>
     <g stroke-linecap="round" stroke-linejoin="round" fill="none">
       <path d="${roads}" stroke="var(--road)" stroke-width="5"/>
-      <path d="${routes.slice(0,4).join(' ')}" stroke="var(--artery)" stroke-width="7"/>
-      <path d="${routes.slice(0,4).join(' ')}" stroke="var(--road)" stroke-width="3"/>
+      <path d="${routes.slice(0, 4).join(' ')}" stroke="var(--artery)" stroke-width="7"/>
+      <path d="${routes.slice(0, 4).join(' ')}" stroke="var(--road)" stroke-width="3"/>
     </g>
-    ${routes.map((d,i)=>`<path id="trip${i}" fill="none" d="${d}"/>`).join('')}
+    ${routes.map((d, i) => `<path id="trip${i}" fill="none" d="${d}"/>`).join('')}
   </svg>
-  ${labels.map(([x,y,name])=>`<span class="district" style="left:${x/9.6}%;top:${y/5.4}%">${name}</span>`).join('')}`;
+  ${labels.map(([x, y, name]) => `<span class="district" style="left:${x / 9.6}%;top:${y / 5.4}%">${name}</span>`).join('')}`;
 }
 const background = baseMap();
 
@@ -78,70 +92,91 @@ export function cityMap(icon, { bikes, focus, moving, onSelect }) {
     <div class="key"><span><i></i>Rider</span><span><i></i>Restaurant</span><span><i></i>Drop-off</span></div>`;
   const world = frame.querySelector('.world');
   const streets = world.querySelector('svg');
-  const getRoute = n => streets.querySelector('#trip'+n);
-  let scale=1, x=0,y=0, start;
+  const getRoute = (n) => streets.querySelector('#trip' + n);
+  let scale = 1,
+    x = 0,
+    y = 0,
+    start;
   function position() {
-    const bound = (value,size) => Math.max(-size*(scale-1)/2,Math.min(value,size*(scale-1)/2));
-    x = bound(x,frame.clientWidth);
-    y = bound(y,frame.clientHeight);
+    const bound = (value, size) =>
+      Math.max((-size * (scale - 1)) / 2, Math.min(value, (size * (scale - 1)) / 2));
+    x = bound(x, frame.clientWidth);
+    y = bound(y, frame.clientHeight);
     world.style.transform = `translate(${x}px,${y}px) scale(${scale})`;
-    world.style.setProperty('--marker-scale',1/scale);
+    world.style.setProperty('--marker-scale', 1 / scale);
   }
-  frame.querySelectorAll('.zoom button').forEach((button,i) => button.onclick=()=>{
-    scale=Math.min(3,Math.max(1,scale+(i?-0.4:0.4)));
+  frame.querySelectorAll('.zoom button').forEach(
+    (button, i) =>
+      (button.onclick = () => {
+        scale = Math.min(3, Math.max(1, scale + (i ? -0.4 : 0.4)));
+        position();
+      }),
+  );
+  frame.querySelector('.center').onclick = () => {
+    scale = 1;
+    x = y = 0;
     position();
-  });
-  frame.querySelector('.center').onclick=()=>{scale=1;x=y=0;position()};
-  frame.onpointerdown=e=>{
-    if(e.target.closest('button') || scale===1)return;
-    start=[e.clientX-x,e.clientY-y];
+  };
+  frame.onpointerdown = (e) => {
+    if (e.target.closest('button') || scale === 1) return;
+    start = [e.clientX - x, e.clientY - y];
     frame.setPointerCapture(e.pointerId);
   };
-  frame.onpointermove=e=>{
-    if(!start)return;
-    x=e.clientX-start[0]; y=e.clientY-start[1]; position();
+  frame.onpointermove = (e) => {
+    if (!start) return;
+    x = e.clientX - start[0];
+    y = e.clientY - start[1];
+    position();
   };
-  frame.onlostpointercapture=()=>{start=null};
-  function place(el,p) {
-    el.style.left=p.x/9.6+'%';
-    el.style.top=p.y/5.4+'%';
+  frame.onlostpointercapture = () => {
+    start = null;
+  };
+  function place(el, p) {
+    el.style.left = p.x / 9.6 + '%';
+    el.style.top = p.y / 5.4 + '%';
   }
-  function marker(kind,label,p,id) {
-    const btn=document.createElement('button');
-    btn.className='marker '+kind;
-    btn.title=label;
-    btn.setAttribute('aria-label',label);
-    btn.innerHTML=icon(kind);
-    btn.onclick=()=>onSelect(id);
+  function marker(kind, label, p, id) {
+    const btn = document.createElement('button');
+    btn.className = 'marker ' + kind;
+    btn.title = label;
+    btn.setAttribute('aria-label', label);
+    btn.innerHTML = icon(kind);
+    btn.onclick = () => onSelect(id);
     world.append(btn);
-    place(btn,p);
+    place(btn, p);
     return btn;
   }
-  if(focus) {
-    const path=getRoute(focus.route);
-    const highlight=path.cloneNode();
+  if (focus) {
+    const path = getRoute(focus.route);
+    const highlight = path.cloneNode();
     highlight.removeAttribute('id');
     highlight.classList.add('highlight');
     streets.append(highlight);
-    marker('store',focus.shop,path.getPointAtLength(0),focus.id);
-    marker('house',focus.address,path.getPointAtLength(path.getTotalLength()),focus.id);
+    marker('store', focus.shop, path.getPointAtLength(0), focus.id);
+    marker('house', focus.address, path.getPointAtLength(path.getTotalLength()), focus.id);
   }
-  const riders=bikes.map(order=>{
-    const path=getRoute(order.route);
-    const btn=marker('motorbike',order.rider+' · #'+order.id,path.getPointAtLength(0),order.id);
-    if(order.id===focus?.id)btn.classList.add('selected');
-    return {order,path,btn,length:path.getTotalLength()};
+  const riders = bikes.map((order) => {
+    const path = getRoute(order.route);
+    const btn = marker(
+      'motorbike',
+      order.rider + ' · #' + order.id,
+      path.getPointAtLength(0),
+      order.id,
+    );
+    if (order.id === focus?.id) btn.classList.add('selected');
+    return { order, path, btn, length: path.getTotalLength() };
   });
-  let animation, previous=0;
-  function draw(time){
-    if(time-previous>45 || !previous){
-      for(const {order,path,btn,length} of riders){
-        place(btn,path.getPointAtLength(length*order.progress()));
+  let animation,
+    previous = 0;
+  function draw(time) {
+    if (time - previous > 45 || !previous) {
+      for (const { order, path, btn, length } of riders) {
+        place(btn, path.getPointAtLength(length * order.progress()));
       }
-      previous=time;
+      previous = time;
     }
-    if(moving && riders.length) animation=requestAnimationFrame(draw);
+    if (moving && riders.length) animation = requestAnimationFrame(draw);
   }
   draw(0);
-  return ()=>cancelAnimationFrame(animation);
+  return () => cancelAnimationFrame(animation);
 }
