@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { AppError } from '../../errors/appError.js';
 
@@ -64,6 +65,21 @@ export function normalizeOrderItems(items) {
   return [...quantities.entries()]
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([menu_item_id, quantity]) => ({ menu_item_id, quantity }));
+}
+
+export function computeOrderFingerprint({ restaurantId, items, dropoff }) {
+  const canonical = JSON.stringify({
+    restaurant_id: restaurantId,
+    items: items.map(item => ({
+      menu_item_id: item.menu_item_id,
+      quantity: item.quantity,
+    })),
+    dropoff: {
+      lat: dropoff.lat === 0 ? 0 : dropoff.lat,
+      lng: dropoff.lng === 0 ? 0 : dropoff.lng,
+    },
+  });
+  return createHash('sha256').update(canonical).digest('hex');
 }
 
 export function validateCreateOrderInput(body) {

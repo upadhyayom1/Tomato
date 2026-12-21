@@ -2,12 +2,55 @@ import { AppError } from '../../errors/appError.js';
 import { presentCreatedOrder, presentOrderForRole } from './presenter.js';
 import {
   createOrderRecords,
+  findIdempotencyRecord,
   findMenuItemsByIds,
   findOrderExists,
   findOrderForActor,
   findRestaurantById,
 } from './repository.js';
-import { MAX_PG_INT } from './validation.js';
+import { MAX_PG_INT, computeOrderFingerprint } from './validation.js';
+
+function idempotencyConflictError() {
+  return AppError.conflict(
+    'IDEMPOTENCY_KEY_REUSED',
+    'Idempotency-Key was already used with a different request payload',
+  );
+}
+
+export function isIdempotencyKeyConflict(err) {
+  if (err?.code !== 'P2002') return false;
+
+  const meta = err.meta ?? {};
+  const target = meta.target;
+  if (Array.isArray(target)) {
+    return target.includes('customerId') && target.includes('key');
+  }
+  if (typeof target === 'string') {
+    return target === 'IdempotencyRecord_pkey'
+      || (target.includes('customerId') && target.includes('key'));
+  }
+
+  const adapterCause = meta.driverAdapterError?.cause;
+  const constraint = adapterCause?.constraint;
+  if (typeof constraint === 'string' && constraint === 'IdempotencyRecord_pkey') {
+    return true;
+  }
+  if (Array.isArray(constraint?.fields)) {
+    return constraint.fields.includes('customerId') && constraint.fields.includes('key');
+  }
+  if (typeof adapterCause?.originalMessage === 'string') {
+    return adapterCause.originalMessage.includes('IdempotencyRecord_pkey');
+  }
+
+  return meta.modelName === 'IdempotencyRecord' && !constraint;
+}
+
+function replayIfMatching(record, fingerprint) {
+  if (record.fingerprint !== fingerprint) {
+    throw idempotencyConflictError();
+  }
+  return { order: record.response, replayed: true };
+}
 
 export function priceOrderItems({ restaurantId, requestedItems, menuItems }) {
   const menuById = new Map(menuItems.map(item => [item.id, item]));
@@ -48,32 +91,62 @@ export function priceOrderItems({ restaurantId, requestedItems, menuItems }) {
   return { pricedItems, total: Number(total) };
 }
 
-export async function createOrder({ prisma, customerId, input }) {
-  const created = await prisma.$transaction(async tx => {
-    const restaurant = await findRestaurantById(tx, input.restaurantId);
-    if (!restaurant) {
-      throw AppError.notFound('NOT_FOUND', 'Restaurant not found');
+export async function createOrder({ prisma, customerId, input, idempotencyKey }) {
+  const fingerprint = computeOrderFingerprint(input);
+
+  const existing = await findIdempotencyRecord(prisma, {
+    customerId,
+    key: idempotencyKey,
+  });
+  if (existing) {
+    return replayIfMatching(existing, fingerprint);
+  }
+
+  try {
+    const created = await prisma.$transaction(async tx => {
+      const restaurant = await findRestaurantById(tx, input.restaurantId);
+      if (!restaurant) {
+        throw AppError.notFound('NOT_FOUND', 'Restaurant not found');
+      }
+
+      const requestedIds = input.items.map(item => item.menu_item_id);
+      const menuItems = await findMenuItemsByIds(tx, requestedIds);
+      const { pricedItems, total } = priceOrderItems({
+        restaurantId: input.restaurantId,
+        requestedItems: input.items,
+        menuItems,
+      });
+
+      return createOrderRecords(tx, {
+        customerId,
+        restaurantId: input.restaurantId,
+        dropLat: input.dropoff.lat,
+        dropLng: input.dropoff.lng,
+        total,
+        items: pricedItems,
+        idempotencyKey,
+        fingerprint,
+        buildResponse: presentCreatedOrder,
+      });
+    });
+
+    return { order: created.response ?? presentCreatedOrder(created), replayed: false };
+  } catch (err) {
+    if (!isIdempotencyKeyConflict(err)) {
+      throw err;
     }
 
-    const requestedIds = input.items.map(item => item.menu_item_id);
-    const menuItems = await findMenuItemsByIds(tx, requestedIds);
-    const { pricedItems, total } = priceOrderItems({
-      restaurantId: input.restaurantId,
-      requestedItems: input.items,
-      menuItems,
-    });
-
-    return createOrderRecords(tx, {
+    // Read the winning record in a fresh query after the losing transaction rolled back.
+    const winner = await findIdempotencyRecord(prisma, {
       customerId,
-      restaurantId: input.restaurantId,
-      dropLat: input.dropoff.lat,
-      dropLng: input.dropoff.lng,
-      total,
-      items: pricedItems,
+      key: idempotencyKey,
     });
-  });
+    if (!winner) {
+      throw err;
+    }
 
-  return presentCreatedOrder(created);
+    return replayIfMatching(winner, fingerprint);
+  }
 }
 
 export async function getOrderForActor({ prisma, actor, orderId }) {

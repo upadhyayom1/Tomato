@@ -14,9 +14,22 @@ export function findMenuItemsByIds(db, menuItemIds) {
   });
 }
 
+export function findIdempotencyRecord(db, { customerId, key }) {
+  return db.idempotencyRecord.findUnique({
+    where: {
+      customerId_key: { customerId, key },
+    },
+    select: {
+      fingerprint: true,
+      response: true,
+      orderId: true,
+    },
+  });
+}
+
 export async function createOrderRecords(
   tx,
-  { customerId, restaurantId, dropLat, dropLng, total, items },
+  { customerId, restaurantId, dropLat, dropLng, total, items, idempotencyKey, fingerprint, buildResponse },
 ) {
   const order = await tx.order.create({
     data: {
@@ -63,11 +76,27 @@ export async function createOrderRecords(
     select: { status: true },
   });
 
-  return {
+  const created = {
     ...order,
     items,
     paymentStatus: payment.status,
   };
+
+  if (idempotencyKey && fingerprint && buildResponse) {
+    const response = buildResponse(created);
+    await tx.idempotencyRecord.create({
+      data: {
+        customerId,
+        key: idempotencyKey,
+        fingerprint,
+        response,
+        orderId: order.id,
+      },
+    });
+    return { ...created, response };
+  }
+
+  return created;
 }
 
 export function findOrderForActor(db, actor, orderId) {

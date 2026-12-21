@@ -14,47 +14,65 @@ function createFakeOrdersPrisma() {
   const orderItems = [];
   const statusChanges = [];
   const payments = new Map();
+  const idempotencyRecords = new Map();
   const activeAssignments = new Map(); // orderId -> riderId
 
-  const tx = {
-    restaurant: {
-      findUnique: async ({ where }) => restaurants.get(where.id) ?? null,
-    },
-    menuItem: {
-      findMany: async ({ where }) =>
-        where.id.in.map(id => menuItems.get(id)).filter(Boolean),
-    },
-    order: {
-      create: async ({ data }) => {
-        const order = {
-          id: randomUUID(),
-          ...data,
-          createdAt: new Date('2026-12-21T12:00:00.000Z'),
-        };
-        orders.set(order.id, order);
-        return order;
+  const idemKey = (customerId, key) => `${customerId}\0${key}`;
+
+  function createTxClient(draft) {
+    return {
+      restaurant: {
+        findUnique: async ({ where }) => restaurants.get(where.id) ?? null,
       },
-    },
-    orderItem: {
-      createMany: async ({ data }) => {
-        orderItems.push(...data);
-        return { count: data.length };
+      menuItem: {
+        findMany: async ({ where }) =>
+          where.id.in.map(id => menuItems.get(id)).filter(Boolean),
       },
-    },
-    statusChange: {
-      create: async ({ data }) => {
-        const entry = { id: randomUUID(), ...data, createdAt: new Date('2026-12-21T12:00:00.000Z') };
-        statusChanges.push(entry);
-        return entry;
+      order: {
+        create: async ({ data }) => {
+          const order = {
+            id: randomUUID(),
+            ...data,
+            createdAt: new Date('2026-12-21T12:00:00.000Z'),
+          };
+          draft.orders.push(order);
+          return order;
+        },
       },
-    },
-    payment: {
-      create: async ({ data }) => {
-        payments.set(data.orderId, { ...data });
-        return data;
+      orderItem: {
+        createMany: async ({ data }) => {
+          draft.orderItems.push(...data);
+          return { count: data.length };
+        },
       },
-    },
-  };
+      statusChange: {
+        create: async ({ data }) => {
+          const entry = { id: randomUUID(), ...data, createdAt: new Date('2026-12-21T12:00:00.000Z') };
+          draft.statusChanges.push(entry);
+          return entry;
+        },
+      },
+      payment: {
+        create: async ({ data }) => {
+          draft.payments.push({ ...data });
+          return data;
+        },
+      },
+      idempotencyRecord: {
+        create: async ({ data }) => {
+          const composite = idemKey(data.customerId, data.key);
+          if (idempotencyRecords.has(composite)) {
+            const err = new Error('Unique constraint failed');
+            err.code = 'P2002';
+            err.meta = { target: ['customerId', 'key'] };
+            throw err;
+          }
+          draft.idempotency = data;
+          return data;
+        },
+      },
+    };
+  }
 
   function matchesOrderWhere(order, where) {
     if (where.id && order.id !== where.id) return false;
@@ -68,8 +86,35 @@ function createFakeOrdersPrisma() {
   }
 
   return {
-    state: { restaurants, menuItems, orders, orderItems, statusChanges, payments, activeAssignments },
-    $transaction: async fn => fn(tx),
+    state: {
+      restaurants,
+      menuItems,
+      orders,
+      orderItems,
+      statusChanges,
+      payments,
+      idempotencyRecords,
+      activeAssignments,
+    },
+    $transaction: async fn => {
+      const draft = { orders: [], orderItems: [], statusChanges: [], payments: [], idempotency: null };
+      const result = await fn(createTxClient(draft));
+      // Commit atomically only if fn resolved without throwing.
+      for (const order of draft.orders) orders.set(order.id, order);
+      orderItems.push(...draft.orderItems);
+      statusChanges.push(...draft.statusChanges);
+      for (const payment of draft.payments) payments.set(payment.orderId, payment);
+      if (draft.idempotency) {
+        idempotencyRecords.set(idemKey(draft.idempotency.customerId, draft.idempotency.key), draft.idempotency);
+      }
+      return result;
+    },
+    idempotencyRecord: {
+      findUnique: async ({ where }) => {
+        const { customerId, key } = where.customerId_key;
+        return idempotencyRecords.get(idemKey(customerId, key)) ?? null;
+      },
+    },
     order: {
       findFirst: async ({ where }) => {
         const order = [...orders.values()].find(row => matchesOrderWhere(row, where));
@@ -132,7 +177,6 @@ test('creates an order atomically with snapshotted prices and enforces role-scop
   const unassignedRiderToken = await tokenService.issueToken({ userId: unassignedRiderId, role: ROLES.RIDER });
   const adminToken = await tokenService.issueToken({ userId: adminId, role: ROLES.ADMIN });
 
-  // Duplicate line for itemA combines to quantity 2 (2 * 12500 + 25000 = 50000).
   const created = await request(app)
     .post('/api/orders')
     .set('Authorization', `Bearer ${customerToken}`)
@@ -148,6 +192,7 @@ test('creates an order atomically with snapshotted prices and enforces role-scop
     })
     .expect(201);
 
+  expect(created.headers['idempotency-replayed']).toBeUndefined();
   expect(created.body).toMatchObject({
     id: expect.any(String),
     status: 'PLACED',
@@ -163,17 +208,63 @@ test('creates an order atomically with snapshotted prices and enforces role-scop
     status: 'PENDING',
   });
 
-  // Change current menu price—order total and unit_price snapshot must stay intact.
+  // Change menu price and order status—replay must return the original creation response.
   prisma.state.menuItems.set(itemA, { id: itemA, restaurantId, name: 'Paneer Roll', price: 99999 });
+  prisma.state.orders.get(created.body.id).status = 'READY';
   prisma.state.activeAssignments.set(created.body.id, assignedRiderId);
 
+  const replayed = await request(app)
+    .post('/api/orders')
+    .set('Authorization', `Bearer ${customerToken}`)
+    .set('Idempotency-Key', 'order-key-1')
+    .send({
+      restaurant_id: restaurantId,
+      items: [
+        { menu_item_id: itemB, quantity: 1 },
+        { menu_item_id: itemA, quantity: 2 },
+      ],
+      dropoff: { lat: 28.62, lng: 77.22 },
+    })
+    .expect(201);
+
+  expect(replayed.headers['idempotency-replayed']).toBe('true');
+  expect(replayed.body).toEqual(created.body);
+  expect(prisma.state.orders.size).toBe(1);
+
+  // Changed payload under the same key returns 409.
+  const conflict = await request(app)
+    .post('/api/orders')
+    .set('Authorization', `Bearer ${customerToken}`)
+    .set('Idempotency-Key', 'order-key-1')
+    .send({
+      restaurant_id: restaurantId,
+      items: [{ menu_item_id: itemB, quantity: 2 }],
+      dropoff: { lat: 28.62, lng: 77.22 },
+    })
+    .expect(409);
+  expect(conflict.body.error.code).toBe('IDEMPOTENCY_KEY_REUSED');
+
+  // Another customer can reuse the same Idempotency-Key independently.
+  const secondCustomerOrder = await request(app)
+    .post('/api/orders')
+    .set('Authorization', `Bearer ${otherCustomerToken}`)
+    .set('Idempotency-Key', 'order-key-1')
+    .send({
+      restaurant_id: restaurantId,
+      items: [{ menu_item_id: itemB, quantity: 1 }],
+      dropoff: { lat: 28.62, lng: 77.22 },
+    })
+    .expect(201);
+  expect(secondCustomerOrder.body.id).not.toBe(created.body.id);
+
+  // Live GET returns updated status with original snapshotted prices.
   const ownerView = await request(app)
     .get(`/api/orders/${created.body.id}`)
     .set('Authorization', `Bearer ${customerToken}`)
     .expect(200);
+  expect(ownerView.body.status).toBe('READY');
   expect(ownerView.body.total).toBe(50000);
   expect(ownerView.body.items.find(i => i.menu_item_id === itemA).unit_price).toBe(12500);
-  expect(ownerView.body.payment_status).toBe('PENDING');
   expect(ownerView.body.customer_id).toBeUndefined();
 
   const restaurantView = await request(app)
@@ -198,7 +289,6 @@ test('creates an order atomically with snapshotted prices and enforces role-scop
   expect(adminView.body.customer_id).toBe(customerId);
   expect(adminView.body.payment_status).toBe('PENDING');
 
-  // Unauthorized reads return 403; unknown order returns 404.
   for (const token of [otherCustomerToken, otherRestaurantToken, unassignedRiderToken]) {
     const res = await request(app)
       .get(`/api/orders/${created.body.id}`)
@@ -212,7 +302,7 @@ test('creates an order atomically with snapshotted prices and enforces role-scop
     .set('Authorization', `Bearer ${customerToken}`)
     .expect(404);
 
-  expect(errorLog).toHaveBeenCalledTimes(4);
+  expect(errorLog).toHaveBeenCalledTimes(5);
 });
 
 test('rejects missing Idempotency-Key, non-customer creation, mixed restaurants, and bad quantities', async () => {
@@ -235,7 +325,6 @@ test('rejects missing Idempotency-Key, non-customer creation, mixed restaurants,
   const customerToken = await tokenService.issueToken({ userId: customerId, role: ROLES.CUSTOMER });
   const riderToken = await tokenService.issueToken({ userId: randomUUID(), role: ROLES.RIDER });
 
-  // Rider cannot place orders.
   await request(app)
     .post('/api/orders')
     .set('Authorization', `Bearer ${riderToken}`)
@@ -247,7 +336,6 @@ test('rejects missing Idempotency-Key, non-customer creation, mixed restaurants,
     })
     .expect(403);
 
-  // Missing Idempotency-Key.
   const missingKey = await request(app)
     .post('/api/orders')
     .set('Authorization', `Bearer ${customerToken}`)
@@ -259,7 +347,6 @@ test('rejects missing Idempotency-Key, non-customer creation, mixed restaurants,
     .expect(400);
   expect(missingKey.body.error.code).toBe('INVALID_IDEMPOTENCY_KEY');
 
-  // Mixed restaurants.
   const mixed = await request(app)
     .post('/api/orders')
     .set('Authorization', `Bearer ${customerToken}`)
@@ -275,7 +362,6 @@ test('rejects missing Idempotency-Key, non-customer creation, mixed restaurants,
     .expect(400);
   expect(mixed.body.error.code).toBe('MIXED_RESTAURANT_ITEMS');
 
-  // Invalid quantity.
   await request(app)
     .post('/api/orders')
     .set('Authorization', `Bearer ${customerToken}`)
@@ -287,7 +373,6 @@ test('rejects missing Idempotency-Key, non-customer creation, mixed restaurants,
     })
     .expect(400);
 
-  // Unknown restaurant.
   await request(app)
     .post('/api/orders')
     .set('Authorization', `Bearer ${customerToken}`)

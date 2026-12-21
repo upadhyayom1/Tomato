@@ -269,9 +269,10 @@ export const openapi = {
         },
         responses: {
           201: {
-            description: 'Order created with PENDING payment and initial PLACED history',
+            description: 'Order created (or replayed identically for a matching Idempotency-Key)',
             headers: {
               'X-Request-Id': { schema: { type: 'string', format: 'uuid' } },
+              'Idempotency-Replayed': { schema: { type: 'string', enum: ['true'] } },
             },
             content: {
               'application/json': {
@@ -287,6 +288,10 @@ export const openapi = {
           403: { $ref: '#/components/responses/Forbidden' },
           404: {
             description: 'Restaurant not found',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } },
+          },
+          409: {
+            description: 'Idempotency-Key was already used with a different request payload',
             content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } },
           },
         },

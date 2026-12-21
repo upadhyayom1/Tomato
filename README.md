@@ -90,7 +90,7 @@ Discover seeded menu item IDs and server-owned prices (currency `INR`, integer m
 
 ## Orders
 
-- `POST /api/orders` (customer JWT + required `Idempotency-Key` header, 1–255 chars): computes totals from database menu prices (never trusting client prices), combines duplicate menu lines, rejects mixed restaurants and `Int` overflow, and atomically writes `Order` (`PLACED`), `OrderItem` price snapshots, initial `StatusChange`, and `Payment` (`PENDING`). Returns `201` with `id`, `status`, and `total` (`INR` minor units).
+- `POST /api/orders` (customer JWT + required `Idempotency-Key` header, 1–255 chars): computes totals from database menu prices (never trusting client prices), combines duplicate menu lines, rejects mixed restaurants and `Int` overflow, and atomically writes `Order` (`PLACED`), `OrderItem` price snapshots, initial `StatusChange`, `Payment` (`PENDING`), and `IdempotencyRecord` (scoped per customer/key with a SHA-256 fingerprint of normalized intent). Matching retries return the saved `201` creation response with `Idempotency-Replayed: true` even after status or menu price changes; conflicting payloads return `409 IDEMPOTENCY_KEY_REUSED`. Concurrent duplicates are resolved by the `(customerId, key)` primary key after rolling back the losing transaction.
 - `GET /api/orders/:id` (owning customer, owning restaurant, actively assigned rider, or admin): scopes the database query by actor identity, returns `403` for unauthorized access to an existing order or `404` when absent, and restricts fields by role (`customer_id` is admin-only; `payment_status` is hidden from riders).
 
 ## Authentication and admin provisioning

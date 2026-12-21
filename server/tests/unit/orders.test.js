@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test } from 'vitest';
-import { priceOrderItems } from '../../src/modules/orders/service.js';
+import { isIdempotencyKeyConflict, priceOrderItems } from '../../src/modules/orders/service.js';
 import {
   MAX_PG_INT,
+  computeOrderFingerprint,
   normalizeOrderItems,
   validateCreateOrderInput,
   validateIdempotencyKey,
@@ -93,4 +94,52 @@ test('computes server-owned totals and rejects mixed restaurants and Int overflo
     requestedItems: [{ menu_item_id: itemA, quantity: 1000000 }],
     menuItems: [{ id: itemA, restaurantId, name: 'Expensive', price: 10000 }],
   })).toThrow(/limit/);
+});
+
+test('computes stable fingerprints for normalized customer intent', () => {
+  const restaurantId = randomUUID();
+  const itemA = '00000000-0000-4000-8000-000000000001';
+  const itemB = '00000000-0000-4000-8000-000000000002';
+
+  const first = computeOrderFingerprint({
+    restaurantId,
+    items: normalizeOrderItems([
+      { menu_item_id: itemB, quantity: 1 },
+      { menu_item_id: itemA, quantity: 1 },
+      { menu_item_id: itemA, quantity: 1 },
+    ]),
+    dropoff: { lat: -0, lng: 77.22 },
+  });
+  const equivalent = computeOrderFingerprint({
+    restaurantId,
+    items: normalizeOrderItems([
+      { menu_item_id: itemA, quantity: 2 },
+      { menu_item_id: itemB, quantity: 1 },
+    ]),
+    dropoff: { lat: 0, lng: 77.22 },
+  });
+  const changed = computeOrderFingerprint({
+    restaurantId,
+    items: normalizeOrderItems([
+      { menu_item_id: itemA, quantity: 3 },
+      { menu_item_id: itemB, quantity: 1 },
+    ]),
+    dropoff: { lat: 0, lng: 77.22 },
+  });
+
+  expect(first).toBe(equivalent);
+  expect(first).not.toBe(changed);
+});
+
+test('matches only IdempotencyRecord (customerId, key) unique conflicts', () => {
+  expect(isIdempotencyKeyConflict({ code: 'P2002', meta: { target: ['customerId', 'key'] } })).toBe(true);
+  expect(isIdempotencyKeyConflict({ code: 'P2002', meta: { target: 'IdempotencyRecord_pkey' } })).toBe(true);
+  expect(isIdempotencyKeyConflict({
+    code: 'P2002',
+    meta: { driverAdapterError: { cause: { constraint: { fields: ['customerId', 'key'] } } } },
+  })).toBe(true);
+
+  expect(isIdempotencyKeyConflict({ code: 'P2002', meta: { target: ['orderId', 'customerId'] } })).toBe(false);
+  expect(isIdempotencyKeyConflict({ code: 'P2002', meta: { target: ['orderId', 'menuItemId'] } })).toBe(false);
+  expect(isIdempotencyKeyConflict({ code: 'P2025', meta: { target: ['customerId', 'key'] } })).toBe(false);
 });

@@ -15,12 +15,15 @@ export function createOrdersRouter({ prisma, tokenService }) {
   router.post('/', authenticate, requireRole(ROLES.CUSTOMER), async (req, res) => {
     const idempotencyKey = validateIdempotencyKey(req.get('Idempotency-Key'));
     const input = validateCreateOrderInput(req.body);
-    const order = await createOrder({
+    const { order, replayed } = await createOrder({
       prisma,
       customerId: req.actor.id,
       input,
       idempotencyKey,
     });
+    if (replayed) {
+      res.set('Idempotency-Replayed', 'true');
+    }
     res.status(201).json(order);
   });
 
