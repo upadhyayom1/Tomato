@@ -74,6 +74,8 @@ Use `npm run dev` and `npm run worker:dev` for watch mode. In production (`NODE_
 - `JWT_ISSUER`: Optional JWT `iss` claim (default `tomato-live`).
 - `JWT_AUDIENCE`: Optional JWT `aud` claim (default `tomato-live-api`).
 - `JWT_TTL_SECONDS`: Optional JWT lifetime in seconds (default `3600`, range `60`–`86400`).
+- `PAYMENT_WEBHOOK_SECRET`: Shared HMAC-SHA256 secret used to verify `POST /api/payments/webhook`.
+- `PAYMENT_WEBHOOK_TOLERANCE_SECONDS`: Optional webhook signature freshness window in seconds (default `300`, range `30`–`3600`).
 - `ENABLE_EVAL_ACTORS`: `true` or `false` (default `false`). Must be `true` only on evaluation deployments to mount `POST /api/eval/actors`.
 
 ## Evaluation actors and menu discovery
@@ -92,6 +94,12 @@ Discover seeded menu item IDs and server-owned prices (currency `INR`, integer m
 
 - `POST /api/orders` (customer JWT + required `Idempotency-Key` header, 1–255 chars): computes totals from database menu prices (never trusting client prices), combines duplicate menu lines, rejects mixed restaurants and `Int` overflow, and atomically writes `Order` (`PLACED`), `OrderItem` price snapshots, initial `StatusChange`, `Payment` (`PENDING`), and `IdempotencyRecord` (scoped per customer/key with a SHA-256 fingerprint of normalized intent). Matching retries return the saved `201` creation response with `Idempotency-Replayed: true` even after status or menu price changes; conflicting payloads return `409 IDEMPOTENCY_KEY_REUSED`. Concurrent duplicates are resolved by the `(customerId, key)` primary key after rolling back the losing transaction.
 - `GET /api/orders/:id` (owning customer, owning restaurant, actively assigned rider, or admin): scopes the database query by actor identity, returns `403` for unauthorized access to an existing order or `404` when absent, and restricts fields by role (`customer_id` is admin-only; `payment_status` is hidden from riders).
+
+## Payment webhooks
+
+`POST /api/payments/webhook` reads exact raw `application/json` bytes before global JSON parsing and verifies `X-Signature: t=<unix seconds>,v1=<hex>` using `HMAC-SHA256(PAYMENT_WEBHOOK_SECRET, "${t}.${rawBody}")` with equal-length timing-safe comparison and a `±300s` default freshness window (`PAYMENT_WEBHOOK_TOLERANCE_SECONDS`).
+
+For valid `payment.succeeded` events, it locks `Order` then `Payment`, rejects mismatched amounts (`400 PAYMENT_AMOUNT_MISMATCH`), duplicate event IDs (`409 DUPLICATE_PAYMENT_EVENT`), already-succeeded payments (`409 PAYMENT_ALREADY_SUCCEEDED`), and non-`PLACED` orders (`409 ORDER_NOT_PAYABLE`). Recording the event and marking `Payment.status = SUCCEEDED` happen atomically while leaving `Order.status` as `PLACED`.
 
 ## Authentication and admin provisioning
 

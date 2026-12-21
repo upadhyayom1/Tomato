@@ -3,6 +3,7 @@ import { z } from 'zod';
 export const DEFAULT_JWT_ISSUER = 'tomato-live';
 export const DEFAULT_JWT_AUDIENCE = 'tomato-live-api';
 export const DEFAULT_JWT_TTL_SECONDS = 3600;
+export const DEFAULT_PAYMENT_WEBHOOK_TOLERANCE_SECONDS = 300;
 export const MIN_JWT_SECRET_LENGTH = 32;
 
 const portField = z.string().regex(/^\d+$/).transform(Number).pipe(z.int().min(1).max(65535));
@@ -13,6 +14,13 @@ const evalActorsFlagField = z
   .enum(['true', 'false'])
   .default('false')
   .transform(value => value === 'true');
+const paymentWebhookSecretField = z.string().min(1);
+const paymentWebhookToleranceField = z
+  .string()
+  .regex(/^\d+$/)
+  .transform(Number)
+  .pipe(z.int().min(30).max(3600))
+  .default(DEFAULT_PAYMENT_WEBHOOK_TOLERANCE_SECONDS);
 const jwtSecretField = z.string().min(MIN_JWT_SECRET_LENGTH);
 const jwtIssuerField = z.string().min(1).default(DEFAULT_JWT_ISSUER);
 const jwtAudienceField = z.string().min(1).default(DEFAULT_JWT_AUDIENCE);
@@ -92,6 +100,8 @@ const apiSchema = withProductionTlsCheck(z.object({
   JWT_ISSUER: jwtIssuerField,
   JWT_AUDIENCE: jwtAudienceField,
   JWT_TTL_SECONDS: jwtTtlSecondsField,
+  PAYMENT_WEBHOOK_SECRET: paymentWebhookSecretField,
+  PAYMENT_WEBHOOK_TOLERANCE_SECONDS: paymentWebhookToleranceField,
   ENABLE_EVAL_ACTORS: evalActorsFlagField,
 }));
 
@@ -114,6 +124,8 @@ const FIELD_ERROR_CODES = new Map([
   ['JWT_ISSUER', 'INVALID_JWT_ISSUER'],
   ['JWT_AUDIENCE', 'INVALID_JWT_AUDIENCE'],
   ['JWT_TTL_SECONDS', 'INVALID_JWT_TTL_SECONDS'],
+  ['PAYMENT_WEBHOOK_SECRET', 'INVALID_PAYMENT_WEBHOOK_SECRET'],
+  ['PAYMENT_WEBHOOK_TOLERANCE_SECONDS', 'INVALID_PAYMENT_WEBHOOK_TOLERANCE_SECONDS'],
   ['ENABLE_EVAL_ACTORS', 'INVALID_ENABLE_EVAL_ACTORS'],
 ]);
 

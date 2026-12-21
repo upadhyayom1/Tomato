@@ -77,6 +77,7 @@ test('missing DATABASE_URL fails API startup with a safe log', () => {
       PORT: '3000',
       REDIS_URL: 'redis://default:private@127.0.0.1:6379',
       JWT_SECRET: 'a-very-long-test-jwt-secret-of-32-plus-chars',
+      PAYMENT_WEBHOOK_SECRET: 'webhook-private-secret',
     },
     encoding: 'utf8',
   });
@@ -93,12 +94,30 @@ test('short JWT_SECRET fails API startup with a safe log', () => {
       DATABASE_URL: 'postgresql://user:dbsecret@localhost:5432/tomato',
       REDIS_URL: 'redis://default:redissecret@127.0.0.1:6379',
       JWT_SECRET: 'short-jwt-secret',
+      PAYMENT_WEBHOOK_SECRET: 'webhook-private-secret',
     },
     encoding: 'utf8',
   });
   expect(result.status).toBe(1);
   expect(JSON.parse(result.stderr)).toMatchObject({ level: 'error', code: 'INVALID_JWT_SECRET' });
   expect(result.stderr).not.toContain('short-jwt-secret');
+  expect(result.stderr).not.toContain('dbsecret');
+  expect(result.stderr).not.toContain('redissecret');
+});
+
+test('missing PAYMENT_WEBHOOK_SECRET fails API startup with a safe log', () => {
+  const result = spawnSync(process.execPath, ['src/server.js'], {
+    env: {
+      PATH: process.env.PATH,
+      PORT: '3000',
+      DATABASE_URL: 'postgresql://user:dbsecret@localhost:5432/tomato',
+      REDIS_URL: 'redis://default:redissecret@127.0.0.1:6379',
+      JWT_SECRET: 'a-very-long-test-jwt-secret-of-32-plus-chars',
+    },
+    encoding: 'utf8',
+  });
+  expect(result.status).toBe(1);
+  expect(JSON.parse(result.stderr)).toMatchObject({ level: 'error', code: 'INVALID_PAYMENT_WEBHOOK_SECRET' });
   expect(result.stderr).not.toContain('dbsecret');
   expect(result.stderr).not.toContain('redissecret');
 });

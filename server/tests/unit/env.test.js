@@ -3,6 +3,7 @@ import {
   DEFAULT_JWT_AUDIENCE,
   DEFAULT_JWT_ISSUER,
   DEFAULT_JWT_TTL_SECONDS,
+  DEFAULT_PAYMENT_WEBHOOK_TOLERANCE_SECONDS,
   configErrorCode,
   readApiConfig,
   readAuthConfig,
@@ -13,6 +14,7 @@ import {
 } from '../../src/config/env.js';
 
 const TEST_JWT_SECRET = 'a-very-long-test-jwt-secret-of-32-plus-chars';
+const TEST_WEBHOOK_SECRET = 'whsec_test_secret';
 
 test('reads the port without exposing unrelated variables', () => {
   expect(readConfig({ PORT: '3000', SECRET: 'private' })).toEqual({ PORT: 3000 });
@@ -28,7 +30,12 @@ test('reads API and worker configs with defaults in development', () => {
     REDIS_URL: 'redis://127.0.0.1:6379',
     UNRELATED: 'private',
   };
-  expect(readApiConfig({ ...base, PORT: '3000', JWT_SECRET: TEST_JWT_SECRET })).toEqual({
+  expect(readApiConfig({
+    ...base,
+    PORT: '3000',
+    JWT_SECRET: TEST_JWT_SECRET,
+    PAYMENT_WEBHOOK_SECRET: TEST_WEBHOOK_SECRET,
+  })).toEqual({
     PORT: 3000,
     NODE_ENV: 'development',
     DATABASE_URL: base.DATABASE_URL,
@@ -38,18 +45,22 @@ test('reads API and worker configs with defaults in development', () => {
     JWT_ISSUER: DEFAULT_JWT_ISSUER,
     JWT_AUDIENCE: DEFAULT_JWT_AUDIENCE,
     JWT_TTL_SECONDS: DEFAULT_JWT_TTL_SECONDS,
+    PAYMENT_WEBHOOK_SECRET: TEST_WEBHOOK_SECRET,
+    PAYMENT_WEBHOOK_TOLERANCE_SECONDS: DEFAULT_PAYMENT_WEBHOOK_TOLERANCE_SECONDS,
     ENABLE_EVAL_ACTORS: false,
   });
   expect(readApiConfig({
     ...base,
     PORT: '3000',
     JWT_SECRET: TEST_JWT_SECRET,
+    PAYMENT_WEBHOOK_SECRET: TEST_WEBHOOK_SECRET,
     ENABLE_EVAL_ACTORS: 'true',
   }).ENABLE_EVAL_ACTORS).toBe(true);
   expect(() => readApiConfig({
     ...base,
     PORT: '3000',
     JWT_SECRET: TEST_JWT_SECRET,
+    PAYMENT_WEBHOOK_SECRET: TEST_WEBHOOK_SECRET,
     ENABLE_EVAL_ACTORS: 'yes',
   })).toThrow(/^Missing or invalid configuration: ENABLE_EVAL_ACTORS$/);
   expect(readAuthConfig({ JWT_SECRET: TEST_JWT_SECRET, UNRELATED: 'private' })).toEqual({

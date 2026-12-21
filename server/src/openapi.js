@@ -334,6 +334,82 @@ export const openapi = {
         },
       },
     },
+    '/api/payments/webhook': {
+      post: {
+        summary: 'Verify a signed payment.succeeded webhook and mark the order payment SUCCEEDED',
+        parameters: [
+          {
+            name: 'X-Signature',
+            in: 'header',
+            required: true,
+            description: 'Format: t=<unix seconds>,v1=<hex HMAC-SHA256 of `${t}.${rawBody}`>',
+            schema: { type: 'string' },
+          },
+        ],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['id', 'type', 'data'],
+                properties: {
+                  id: { type: 'string', minLength: 1, maxLength: 255 },
+                  type: { type: 'string', enum: ['payment.succeeded'] },
+                  data: {
+                    type: 'object',
+                    required: ['order_id', 'amount'],
+                    properties: {
+                      order_id: { type: 'string', format: 'uuid' },
+                      amount: { type: 'integer', minimum: 1 },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          200: {
+            description: 'Payment recorded as SUCCEEDED; order status remains PLACED',
+            headers: {
+              'X-Request-Id': { schema: { type: 'string', format: 'uuid' } },
+            },
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['received', 'event_id', 'order_id', 'payment_status', 'order_status'],
+                  properties: {
+                    received: { type: 'boolean' },
+                    event_id: { type: 'string' },
+                    order_id: { type: 'string', format: 'uuid' },
+                    payment_status: { type: 'string', enum: ['SUCCEEDED'] },
+                    order_status: { type: 'string', enum: ['PLACED'] },
+                  },
+                },
+              },
+            },
+          },
+          400: {
+            description: 'Malformed JSON, unsupported type, invalid payload, or amount mismatch',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } },
+          },
+          401: {
+            description: 'Missing, invalid, or expired webhook signature',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } },
+          },
+          404: {
+            description: 'Order or payment not found',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } },
+          },
+          409: {
+            description: 'Duplicate event ID, payment already succeeded, or order not payable',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } },
+          },
+        },
+      },
+    },
   },
   components: {
     securitySchemes: {

@@ -54,6 +54,8 @@ function start() {
     tokenService,
     prisma: database.prisma,
     enableEvalActors: config.ENABLE_EVAL_ACTORS,
+    paymentWebhookSecret: config.PAYMENT_WEBHOOK_SECRET,
+    paymentWebhookToleranceSeconds: config.PAYMENT_WEBHOOK_TOLERANCE_SECONDS,
   });
 
   let shuttingDown = false;

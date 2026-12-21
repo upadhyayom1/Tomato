@@ -6,6 +6,7 @@ import { handleError, notFound } from './middleware/errors.js';
 import { createEvaluationRouter } from './modules/evaluation/routes.js';
 import { createCatalogRouter } from './modules/orders/catalog.js';
 import { createOrdersRouter } from './modules/orders/routes.js';
+import { createPaymentsRouter } from './modules/payments/routes.js';
 import { openapi } from './openapi.js';
 
 export function createApp({
@@ -13,6 +14,8 @@ export function createApp({
   tokenService,
   prisma,
   enableEvalActors = false,
+  paymentWebhookSecret,
+  paymentWebhookToleranceSeconds,
 } = {}) {
   const app = express();
   app.disable('x-powered-by');
@@ -72,6 +75,17 @@ export function createApp({
 
   if (prisma && tokenService) {
     app.use('/api/orders', createOrdersRouter({ prisma, tokenService }));
+  }
+
+  if (prisma && paymentWebhookSecret) {
+    app.use(
+      '/api/payments',
+      createPaymentsRouter({
+        prisma,
+        webhookSecret: paymentWebhookSecret,
+        toleranceSeconds: paymentWebhookToleranceSeconds,
+      }),
+    );
   }
 
   // Only mount the evaluation actor hook when explicitly enabled by config.
