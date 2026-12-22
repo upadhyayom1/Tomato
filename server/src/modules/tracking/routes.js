@@ -1,5 +1,6 @@
 import express from 'express';
 import { AppError } from '../../errors/appError.js';
+import { createRateLimitMiddleware } from '../../middleware/rateLimit.js';
 import { orderOwnerWhere } from '../auth/authorization.js';
 import { createAuthenticate } from '../auth/middleware.js';
 import { findOrderExists } from '../orders/repository.js';
@@ -44,11 +45,14 @@ export function createTrackingRouter({
   tokenService,
   city = DEFAULT_CITY,
   heartbeatMs = DEFAULT_HEARTBEAT_MS,
+  rateLimitPolicies,
+  rateLimitKeyPrefix,
 }) {
   const router = express.Router();
   const authenticate = createAuthenticate(tokenService);
+  const limitTrack = createRateLimitMiddleware({ redis, routeName: 'orders.track', policies: rateLimitPolicies, keyPrefix: rateLimitKeyPrefix });
 
-  router.get('/:id/track', authenticate, async (req, res) => {
+  router.get('/:id/track', authenticate, limitTrack, async (req, res) => {
     const orderId = validateOrderId(req.params.id);
     const ownerWhere = orderOwnerWhere(req.actor, orderId);
 

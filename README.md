@@ -78,6 +78,7 @@ Use `npm run dev` and `npm run worker:dev` for watch mode. In production (`NODE_
 - `PAYMENT_WEBHOOK_TOLERANCE_SECONDS`: Optional webhook signature freshness window in seconds (default `300`, range `30`–`3600`).
 - `ENABLE_EVAL_ACTORS`: `true` or `false` (default `false`). Must be `true` only on evaluation deployments to mount `POST /api/eval/actors`.
 - `SURGE_ENABLED`: `true` or `false` (default `false`). Enables surge-aware search radius expansion in the dispatch worker.
+- `TRUST_PROXY`: Explicit Express `trust proxy` configuration for IP-scoped rate limiting (`false` default, integer hop count `0`–`10`, `loopback`, `linklocal`, or `uniquelocal`). Bare `true` is rejected.
 
 ## Evaluation actors and menu discovery
 
@@ -133,6 +134,12 @@ For valid `payment.succeeded` events, it locks `Order` then `Payment`, rejects m
 
 - Enabled by `SURGE_ENABLED=true` on the worker (default `false`). Pickup demand is grouped into `0.02°` grid cells (`waiting READY` orders with no active assignment and no live `PENDING` offer divided by fresh online available rider slots within the `5000m` base radius). Zero supply with waiting orders is tracked explicitly (`ratio: null, zeroSupply: true`).
 - Hysteresis state persists per cell in Redis (`surge:{city}:area:{latCell}:{lngCell}`): enters surge at `ratio >= 2.0` or zero supply, holds until `ratio < 1.3`, expands in bounded stages (`[5000, 7500, 10000]`, hard cap `10000m`), and logs safe scalar metrics (`dispatch.surge_evaluated`). Nearest-first ordering, freshness (`< 60s`), exclusions, and capacity checks remain strictly enforced.
+
+## Distributed rate limiting
+
+- Atomic Redis fixed-window Lua counters (`INCR` + `PEXPIRE` on first hit) enforce shared quotas across all API instances. Authenticated routes are keyed by `actor.id`; public routes (`POST /api/eval/actors`, `GET /api/restaurants/:id/menu`, `POST /api/payments/webhook`) are keyed by `req.ip` using explicit `TRUST_PROXY` configuration.
+- Exceeding a quota returns `429 RATE_LIMITED` in the standard error envelope with `Retry-After`, `X-RateLimit-Limit`, and `X-RateLimit-Remaining` headers.
+- Default per-minute budgets: `eval.actors` `30/min` (fail-closed → `503 REDIS_UNAVAILABLE`), `payments.webhook` `600/min` (fail-open), `catalog.menu` `600/min` (fail-open), `orders.create` `120/min` (fail-open), `orders.read` `300/min` (fail-open), `orders.status` `300/min` (fail-open), `orders.track` `30/min` (fail-open), `riders.location` `60/min` (fail-open), `riders.offers` `600/min` (fail-open), `riders.accept` `120/min` (fail-open), `support.ask` `60/min` (fail-open), and `admin.ops` `120/min` (fail-open). Fail-open routes emit a `rate_limit.unavailable` warning so transient Redis hiccups do not drop live deliveries or webhooks.
 
 ## Customer SSE tracking and ETA
 

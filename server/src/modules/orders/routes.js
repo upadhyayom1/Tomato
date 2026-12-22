@@ -1,4 +1,5 @@
 import express from 'express';
+import { createRateLimitMiddleware } from '../../middleware/rateLimit.js';
 import { createAuthenticate, requireRole } from '../auth/middleware.js';
 import { ROLES } from '../auth/roles.js';
 import { publishOrderUpdate } from '../tracking/hub.js';
@@ -10,11 +11,14 @@ import {
   validateStatusTransitionInput,
 } from './validation.js';
 
-export function createOrdersRouter({ prisma, redis, city, tokenService }) {
+export function createOrdersRouter({ prisma, redis, city, tokenService, rateLimitPolicies, rateLimitKeyPrefix }) {
   const router = express.Router();
   const authenticate = createAuthenticate(tokenService);
+  const limitCreate = createRateLimitMiddleware({ redis, routeName: 'orders.create', policies: rateLimitPolicies, keyPrefix: rateLimitKeyPrefix });
+  const limitRead = createRateLimitMiddleware({ redis, routeName: 'orders.read', policies: rateLimitPolicies, keyPrefix: rateLimitKeyPrefix });
+  const limitStatus = createRateLimitMiddleware({ redis, routeName: 'orders.status', policies: rateLimitPolicies, keyPrefix: rateLimitKeyPrefix });
 
-  router.post('/', authenticate, requireRole(ROLES.CUSTOMER), async (req, res) => {
+  router.post('/', authenticate, limitCreate, requireRole(ROLES.CUSTOMER), async (req, res) => {
     const idempotencyKey = validateIdempotencyKey(req.get('Idempotency-Key'));
     const input = validateCreateOrderInput(req.body);
     const { order, replayed } = await createOrder({
@@ -29,7 +33,7 @@ export function createOrdersRouter({ prisma, redis, city, tokenService }) {
     res.status(201).json(order);
   });
 
-  router.get('/:id', authenticate, async (req, res) => {
+  router.get('/:id', authenticate, limitRead, async (req, res) => {
     const orderId = validateOrderId(req.params.id);
     const order = await getOrderForActor({
       prisma,
@@ -39,7 +43,7 @@ export function createOrdersRouter({ prisma, redis, city, tokenService }) {
     res.status(200).json(order);
   });
 
-  router.post('/:id/status', authenticate, async (req, res) => {
+  router.post('/:id/status', authenticate, limitStatus, async (req, res) => {
     const orderId = validateOrderId(req.params.id);
     const { targetStatus } = validateStatusTransitionInput(req.body);
     const result = await transitionOrderStatus({

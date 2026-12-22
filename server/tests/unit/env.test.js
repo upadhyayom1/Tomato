@@ -48,7 +48,22 @@ test('reads API and worker configs with defaults in development', () => {
     PAYMENT_WEBHOOK_SECRET: TEST_WEBHOOK_SECRET,
     PAYMENT_WEBHOOK_TOLERANCE_SECONDS: DEFAULT_PAYMENT_WEBHOOK_TOLERANCE_SECONDS,
     ENABLE_EVAL_ACTORS: false,
+    TRUST_PROXY: 'false',
   });
+  expect(readApiConfig({
+    ...base,
+    PORT: '3000',
+    JWT_SECRET: TEST_JWT_SECRET,
+    PAYMENT_WEBHOOK_SECRET: TEST_WEBHOOK_SECRET,
+    TRUST_PROXY: '1',
+  }).TRUST_PROXY).toBe('1');
+  expect(() => readApiConfig({
+    ...base,
+    PORT: '3000',
+    JWT_SECRET: TEST_JWT_SECRET,
+    PAYMENT_WEBHOOK_SECRET: TEST_WEBHOOK_SECRET,
+    TRUST_PROXY: 'true',
+  })).toThrow(/^Missing or invalid configuration: TRUST_PROXY$/);
   expect(readApiConfig({
     ...base,
     PORT: '3000',

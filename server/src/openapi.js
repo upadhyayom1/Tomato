@@ -161,6 +161,11 @@ export const openapi = {
             description: 'Evaluation actor hook is disabled',
             content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } },
           },
+          429: { $ref: '#/components/responses/TooManyRequests' },
+          503: {
+            description: 'Rate limiter Redis unavailable (fail-closed route)',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } },
+          },
         },
       },
     },
@@ -294,6 +299,7 @@ export const openapi = {
             description: 'Idempotency-Key was already used with a different request payload',
             content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } },
           },
+          429: { $ref: '#/components/responses/TooManyRequests' },
         },
       },
     },
@@ -431,6 +437,7 @@ export const openapi = {
             description: 'Order not found',
             content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } },
           },
+          429: { $ref: '#/components/responses/TooManyRequests' },
           503: {
             description: 'Tracking Pub/Sub unavailable',
             content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } },
@@ -511,6 +518,7 @@ export const openapi = {
             description: 'Duplicate event ID, payment already succeeded, or order not payable',
             content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } },
           },
+          429: { $ref: '#/components/responses/TooManyRequests' },
         },
       },
     },
@@ -569,6 +577,7 @@ export const openapi = {
           },
           401: { $ref: '#/components/responses/Unauthorized' },
           403: { $ref: '#/components/responses/Forbidden' },
+          429: { $ref: '#/components/responses/TooManyRequests' },
           503: {
             description: 'Redis location store unavailable',
             content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } },
@@ -618,6 +627,7 @@ export const openapi = {
           },
           401: { $ref: '#/components/responses/Unauthorized' },
           403: { $ref: '#/components/responses/Forbidden' },
+          429: { $ref: '#/components/responses/TooManyRequests' },
         },
       },
     },
@@ -666,6 +676,7 @@ export const openapi = {
             description: 'Offer expired, already accepted, cancelled, route incompatible, or order unavailable',
             content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } },
           },
+          429: { $ref: '#/components/responses/TooManyRequests' },
         },
       },
     },
@@ -704,6 +715,7 @@ export const openapi = {
             description: 'Order not found',
             content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } },
           },
+          429: { $ref: '#/components/responses/TooManyRequests' },
         },
       },
     },
@@ -753,6 +765,20 @@ export const openapi = {
         description: 'Authenticated actor lacks role or resource ownership',
         headers: {
           'X-Request-Id': { schema: { type: 'string', format: 'uuid' } },
+        },
+        content: {
+          'application/json': {
+            schema: { $ref: '#/components/schemas/ErrorResponse' },
+          },
+        },
+      },
+      TooManyRequests: {
+        description: 'Distributed rate limit exceeded',
+        headers: {
+          'X-Request-Id': { schema: { type: 'string', format: 'uuid' } },
+          'Retry-After': { schema: { type: 'integer', minimum: 1 } },
+          'X-RateLimit-Limit': { schema: { type: 'integer', minimum: 1 } },
+          'X-RateLimit-Remaining': { schema: { type: 'integer', minimum: 0 } },
         },
         content: {
           'application/json': {

@@ -78,6 +78,7 @@ function start() {
     enableEvalActors: config.ENABLE_EVAL_ACTORS,
     paymentWebhookSecret: config.PAYMENT_WEBHOOK_SECRET,
     paymentWebhookToleranceSeconds: config.PAYMENT_WEBHOOK_TOLERANCE_SECONDS,
+    trustProxy: config.TRUST_PROXY,
   });
 
   let shuttingDown = false;

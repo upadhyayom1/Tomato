@@ -18,6 +18,15 @@ const surgeEnabledFlagField = z
   .enum(['true', 'false'])
   .default('false')
   .transform(value => value === 'true');
+const trustProxyField = z
+  .string()
+  .default('false')
+  .refine(
+    value => value === 'false'
+      || ['loopback', 'linklocal', 'uniquelocal'].includes(value)
+      || (/^\d+$/.test(value) && Number(value) >= 0 && Number(value) <= 10),
+    'Invalid TRUST_PROXY value',
+  );
 const paymentWebhookSecretField = z.string().min(1);
 const paymentWebhookToleranceField = z
   .string()
@@ -107,6 +116,7 @@ const apiSchema = withProductionTlsCheck(z.object({
   PAYMENT_WEBHOOK_SECRET: paymentWebhookSecretField,
   PAYMENT_WEBHOOK_TOLERANCE_SECONDS: paymentWebhookToleranceField,
   ENABLE_EVAL_ACTORS: evalActorsFlagField,
+  TRUST_PROXY: trustProxyField,
 }));
 
 const workerSchema = withProductionTlsCheck(z.object({
@@ -133,6 +143,7 @@ const FIELD_ERROR_CODES = new Map([
   ['PAYMENT_WEBHOOK_TOLERANCE_SECONDS', 'INVALID_PAYMENT_WEBHOOK_TOLERANCE_SECONDS'],
   ['ENABLE_EVAL_ACTORS', 'INVALID_ENABLE_EVAL_ACTORS'],
   ['SURGE_ENABLED', 'INVALID_SURGE_ENABLED'],
+  ['TRUST_PROXY', 'INVALID_TRUST_PROXY'],
 ]);
 
 export function configErrorCode(err) {

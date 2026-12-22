@@ -3,6 +3,7 @@ import express from 'express';
 import swaggerUi from 'swagger-ui-express';
 import { log } from './logger.js';
 import { handleError, notFound } from './middleware/errors.js';
+import { parseTrustProxy } from './middleware/rateLimit.js';
 import { createEvaluationRouter } from './modules/evaluation/routes.js';
 import { createCatalogRouter } from './modules/orders/catalog.js';
 import { createOrdersRouter } from './modules/orders/routes.js';
@@ -25,9 +26,13 @@ export function createApp({
   enableEvalActors = false,
   paymentWebhookSecret,
   paymentWebhookToleranceSeconds,
+  trustProxy = false,
+  rateLimitPolicies,
+  rateLimitKeyPrefix,
 } = {}) {
   const app = express();
   app.disable('x-powered-by');
+  app.set('trust proxy', parseTrustProxy(trustProxy));
   if (tokenService) {
     app.locals.tokenService = tokenService;
   }
@@ -79,30 +84,62 @@ export function createApp({
   app.use('/docs', swaggerUi.serve, swaggerUi.setup(openapi));
 
   if (prisma) {
-    app.use('/api/restaurants', createCatalogRouter({ prisma }));
+    app.use('/api/restaurants', createCatalogRouter({ prisma, redis, rateLimitPolicies, rateLimitKeyPrefix }));
   }
 
   if (prisma && tokenService) {
-    app.use('/api/orders', createOrdersRouter({ prisma, redis, city, tokenService }));
+    app.use(
+      '/api/orders',
+      createOrdersRouter({ prisma, redis, city, tokenService, rateLimitPolicies, rateLimitKeyPrefix }),
+    );
     app.use(
       '/api/support',
-      createSupportRouter({ prisma, redis, city, tokenService, llmClient, delayThresholds }),
+      createSupportRouter({
+        prisma,
+        redis,
+        city,
+        tokenService,
+        llmClient,
+        delayThresholds,
+        rateLimitPolicies,
+        rateLimitKeyPrefix,
+      }),
     );
     app.use(
       '/api/admin',
-      createAdminOpsRouter({ prisma, redis, city, tokenService, delayThresholds }),
+      createAdminOpsRouter({
+        prisma,
+        redis,
+        city,
+        tokenService,
+        delayThresholds,
+        rateLimitPolicies,
+        rateLimitKeyPrefix,
+      }),
     );
   }
 
   if (prisma && tokenService && trackingHub) {
     app.use(
       '/api/orders',
-      createTrackingRouter({ prisma, redis, trackingHub, tokenService, city, heartbeatMs }),
+      createTrackingRouter({
+        prisma,
+        redis,
+        trackingHub,
+        tokenService,
+        city,
+        heartbeatMs,
+        rateLimitPolicies,
+        rateLimitKeyPrefix,
+      }),
     );
   }
 
   if ((redis || prisma) && tokenService) {
-    app.use('/api/riders', createRidersRouter({ redis, prisma, tokenService, city }));
+    app.use(
+      '/api/riders',
+      createRidersRouter({ redis, prisma, tokenService, city, rateLimitPolicies, rateLimitKeyPrefix }),
+    );
   }
 
   if (prisma && paymentWebhookSecret) {
@@ -110,15 +147,21 @@ export function createApp({
       '/api/payments',
       createPaymentsRouter({
         prisma,
+        redis,
         webhookSecret: paymentWebhookSecret,
         toleranceSeconds: paymentWebhookToleranceSeconds,
+        rateLimitPolicies,
+        rateLimitKeyPrefix,
       }),
     );
   }
 
   // Only mount the evaluation actor hook when explicitly enabled by config.
   if (enableEvalActors && prisma && tokenService) {
-    app.use('/api/eval', createEvaluationRouter({ prisma, tokenService }));
+    app.use(
+      '/api/eval',
+      createEvaluationRouter({ prisma, redis, tokenService, rateLimitPolicies, rateLimitKeyPrefix }),
+    );
   }
 
   app.use(notFound);

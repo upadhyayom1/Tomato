@@ -1,4 +1,5 @@
 import express from 'express';
+import { createRateLimitMiddleware } from '../../middleware/rateLimit.js';
 import { createAuthenticate, requireRole } from '../auth/middleware.js';
 import { ROLES } from '../auth/roles.js';
 import { validateOrderId } from '../orders/validation.js';
@@ -8,11 +9,12 @@ import {
   validateSupportAskInput,
 } from './service.js';
 
-export function createSupportRouter({ prisma, redis, city, tokenService, llmClient, delayThresholds }) {
+export function createSupportRouter({ prisma, redis, city, tokenService, llmClient, delayThresholds, rateLimitPolicies, rateLimitKeyPrefix }) {
   const router = express.Router();
   const authenticate = createAuthenticate(tokenService);
+  const limitAsk = createRateLimitMiddleware({ redis, routeName: 'support.ask', policies: rateLimitPolicies, keyPrefix: rateLimitKeyPrefix });
 
-  router.post('/ask', authenticate, requireRole(ROLES.CUSTOMER), async (req, res) => {
+  router.post('/ask', authenticate, limitAsk, requireRole(ROLES.CUSTOMER), async (req, res) => {
     const { orderId, question } = validateSupportAskInput(req.body);
     const result = await answerSupportQuestion({
       prisma,
@@ -30,11 +32,12 @@ export function createSupportRouter({ prisma, redis, city, tokenService, llmClie
   return router;
 }
 
-export function createAdminOpsRouter({ prisma, redis, city, tokenService, delayThresholds }) {
+export function createAdminOpsRouter({ prisma, redis, city, tokenService, delayThresholds, rateLimitPolicies, rateLimitKeyPrefix }) {
   const router = express.Router();
   const authenticate = createAuthenticate(tokenService);
+  const limitAdmin = createRateLimitMiddleware({ redis, routeName: 'admin.ops', policies: rateLimitPolicies, keyPrefix: rateLimitKeyPrefix });
 
-  router.get('/orders/:id/delay-evidence', authenticate, requireRole(ROLES.ADMIN), async (req, res) => {
+  router.get('/orders/:id/delay-evidence', authenticate, limitAdmin, requireRole(ROLES.ADMIN), async (req, res) => {
     const orderId = validateOrderId(req.params.id);
     const result = await getAdminDelayEvidence({
       prisma,
