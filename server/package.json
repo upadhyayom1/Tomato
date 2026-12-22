@@ -19,7 +19,8 @@
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate deploy",
     "db:validate": "prisma validate",
-    "test:db": "sh scripts/test-db.sh"
+    "test:db": "sh scripts/test-db.sh",
+    "combined": "node --env-file-if-exists=.env src/combined.js"
   },
   "dependencies": {
     "@prisma/adapter-pg": "^7.10.1",

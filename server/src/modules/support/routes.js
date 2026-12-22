@@ -38,6 +38,14 @@ export function createAdminOpsRouter({ prisma, redis, city, tokenService, delayT
   const authenticate = createAuthenticate(tokenService);
   const limitAdmin = createRateLimitMiddleware({ redis, routeName: 'admin.ops', policies: rateLimitPolicies, keyPrefix: rateLimitKeyPrefix });
 
+  router.get('/orders', authenticate, limitAdmin, requireRole(ROLES.ADMIN), async (req, res) => {
+    const orders = await prisma.order.findMany({
+      orderBy: { createdAt: 'desc' }, take: 50,
+      select: { id: true, status: true, createdAt: true, total: true },
+    });
+    res.json({ orders });
+  });
+
   router.get('/orders/:id/delay-evidence', authenticate, limitAdmin, requireRole(ROLES.ADMIN), async (req, res) => {
     const orderId = validateOrderId(req.params.id);
     const result = await getAdminDelayEvidence({

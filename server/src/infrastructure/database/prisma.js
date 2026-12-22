@@ -16,9 +16,9 @@ function shouldSetUtcStartupOption(connectionString) {
 export function createDatabase({
   connectionString,
   poolMax = 5,
-  connectionTimeoutMillis = 3000,
+  connectionTimeoutMillis = 10000,
   idleTimeoutMillis = 30000,
-  pingTimeoutMillis = 2000,
+  pingTimeoutMillis = 8000,
 }) {
   const poolConfig = {
     connectionString,

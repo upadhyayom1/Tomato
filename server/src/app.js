@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import express from 'express';
 import swaggerUi from 'swagger-ui-express';
@@ -160,10 +161,11 @@ export function createApp({
   if (enableEvalActors && prisma && tokenService) {
     app.use(
       '/api/eval',
-      createEvaluationRouter({ prisma, redis, tokenService, rateLimitPolicies, rateLimitKeyPrefix }),
+      createEvaluationRouter({ prisma, redis, tokenService, paymentWebhookSecret, rateLimitPolicies, rateLimitKeyPrefix }),
     );
   }
 
+  app.use(express.static(fileURLToPath(new URL('../../client/dist/', import.meta.url))));
   app.use(notFound);
   app.use(handleError);
 

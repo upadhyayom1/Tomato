@@ -97,7 +97,11 @@ export function createTrackingRouter({
     function safeWrite(chunk) {
       if (closed || res.writableEnded || res.destroyed) return false;
       try {
-        res.write(chunk);
+        if (!res.write(chunk)) {
+          cleanup();
+          res.end();
+          return false;
+        }
         return true;
       } catch {
         cleanup();
@@ -158,15 +162,14 @@ export function createTrackingRouter({
         return;
       }
       if (!snapshot || msg.rider_id !== currentRiderId) return;
-      void emitRiderLocation({
-        orderStatus: snapshot.status,
-        pickup: snapshot.restaurant,
-        dropoff: { lat: snapshot.dropLat, lng: snapshot.dropLng },
-        location: {
-          lat: msg.lat,
-          lng: msg.lng,
-          observedAtMs: msg.observed_at_ms,
-        },
+      // Recheck ownership of the active trip even if Pub/Sub missed a terminal event.
+      refreshStream();
+    }
+
+    function refreshStream() {
+      refreshAuthoritativeState().catch(() => {
+        cleanup();
+        if (!res.writableEnded) res.end();
       });
     }
 
@@ -253,7 +256,7 @@ export function createTrackingRouter({
         }
         return;
       }
-      void refreshAuthoritativeState();
+      refreshStream();
     }
 
     // Subscribe BEFORE reading the initial snapshot so no update falls between read and subscribe.
@@ -291,6 +294,7 @@ export function createTrackingRouter({
 
     if (!closed && !terminal) {
       heartbeatTimer = setInterval(() => {
+        refreshStream();
         safeWrite(': heartbeat\n\n');
       }, heartbeatMs);
       heartbeatTimer.unref?.();
