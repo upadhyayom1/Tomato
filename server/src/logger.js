@@ -63,6 +63,11 @@ function write(
     signal,
     concurrency,
     policy,
+    radiusMeters,
+    surgeActive,
+    waitingOrders,
+    availableSlots,
+    limit,
   } = {},
 ) {
   const line = JSON.stringify({
@@ -83,6 +88,11 @@ function write(
     signal,
     concurrency,
     policy,
+    radius_m: radiusMeters,
+    surge_active: surgeActive,
+    waiting_orders: waitingOrders,
+    available_slots: availableSlots,
+    limit,
   });
   if (level === 'info') console.log(line);
   else console.error(line);

@@ -215,11 +215,13 @@ export async function dispatchOrderWithOffers({
   retryBackoffSeconds = DEFAULT_RETRY_BACKOFF_SECONDS,
   maxContentionAttempts = 3,
   batching = {},
+  surge = {},
   jobId,
   nowMs,
 }) {
   let triedCount = 0;
   let lastStats = null;
+  let lastSurge = null;
 
   for (let attempt = 0; attempt < maxContentionAttempts; attempt += 1) {
     const selection = await findEligibleRidersForOrder({
@@ -237,6 +239,7 @@ export async function dispatchOrderWithOffers({
       maxAgeMs,
       maxRetries,
       retryBackoffSeconds,
+      surge,
       jobId,
       nowMs,
     });
@@ -246,6 +249,7 @@ export async function dispatchOrderWithOffers({
     }
 
     lastStats = selection.stats;
+    lastSurge = selection.surge;
 
     for (const candidate of selection.candidates) {
       triedCount += 1;
@@ -268,6 +272,7 @@ export async function dispatchOrderWithOffers({
           batched: reservation.batched,
           batchDetourSeconds: reservation.batchDetourSeconds,
           stats: lastStats,
+          surge: lastSurge,
           triedCount,
         };
       }
@@ -278,6 +283,7 @@ export async function dispatchOrderWithOffers({
           reason: reservation.reason,
           order_id: orderId,
           stats: lastStats,
+          surge: lastSurge,
           triedCount,
         };
       }
@@ -301,6 +307,7 @@ export async function dispatchOrderWithOffers({
     reason: 'CANDIDATE_CONTENTION',
     retry,
     stats: lastStats,
+    surge: lastSurge,
     triedCount,
   };
 }

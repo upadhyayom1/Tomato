@@ -93,6 +93,7 @@ async function start() {
     prisma: database.prisma,
     redis,
     concurrency: config.WORKER_CONCURRENCY,
+    surgeEnabled: config.SURGE_ENABLED,
   });
   const stopOutboxRelay = startOutboxRelay({
     prisma: database.prisma,

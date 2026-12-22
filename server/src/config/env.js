@@ -14,6 +14,10 @@ const evalActorsFlagField = z
   .enum(['true', 'false'])
   .default('false')
   .transform(value => value === 'true');
+const surgeEnabledFlagField = z
+  .enum(['true', 'false'])
+  .default('false')
+  .transform(value => value === 'true');
 const paymentWebhookSecretField = z.string().min(1);
 const paymentWebhookToleranceField = z
   .string()
@@ -111,6 +115,7 @@ const workerSchema = withProductionTlsCheck(z.object({
   REDIS_URL: redisUrlField,
   DB_POOL_MAX: poolMaxField,
   WORKER_CONCURRENCY: concurrencyField,
+  SURGE_ENABLED: surgeEnabledFlagField,
 }));
 
 const FIELD_ERROR_CODES = new Map([
@@ -127,6 +132,7 @@ const FIELD_ERROR_CODES = new Map([
   ['PAYMENT_WEBHOOK_SECRET', 'INVALID_PAYMENT_WEBHOOK_SECRET'],
   ['PAYMENT_WEBHOOK_TOLERANCE_SECONDS', 'INVALID_PAYMENT_WEBHOOK_TOLERANCE_SECONDS'],
   ['ENABLE_EVAL_ACTORS', 'INVALID_ENABLE_EVAL_ACTORS'],
+  ['SURGE_ENABLED', 'INVALID_SURGE_ENABLED'],
 ]);
 
 export function configErrorCode(err) {

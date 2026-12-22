@@ -2,6 +2,7 @@ import { DISPATCH_EVENT_TYPES, DISPATCH_QUEUE } from '../../infrastructure/queue
 import { log } from '../../logger.js';
 import { DEFAULT_CITY, RIDER_MAX_AGE_MS } from '../riders/keys.js';
 import { findGeoCandidatesWithFreshness } from '../riders/locationIndex.js';
+import { evaluateSurgeForPickup } from './surge.js';
 
 export const DEFAULT_SEARCH_RADIUS_METERS = 5_000;
 export const DEFAULT_PAGE_SIZE = 20;
@@ -231,6 +232,7 @@ export async function findEligibleRidersForOrder({
   maxAgeMs = RIDER_MAX_AGE_MS,
   maxRetries = DEFAULT_MAX_RETRY_ATTEMPTS,
   retryBackoffSeconds = DEFAULT_RETRY_BACKOFF_SECONDS,
+  surge = {},
   jobId,
   nowMs,
 }) {
@@ -243,13 +245,33 @@ export async function findEligibleRidersForOrder({
     return { outcome: 'skipped', reason: 'RESTAURANT_NOT_FOUND' };
   }
 
+  const surgeDecision = await evaluateSurgeForPickup({
+    prisma,
+    redis,
+    city,
+    pickupLat: restaurant.lat,
+    pickupLng: restaurant.lng,
+    baseRadiusMeters: surge?.baseRadiusMeters ?? radiusMeters,
+    cellDegrees: surge?.cellDegrees,
+    radiusStages: surge?.radiusStages,
+    maxRadiusMeters: surge?.maxRadiusMeters,
+    enterRatio: surge?.enterRatio,
+    exitRatio: surge?.exitRatio,
+    stateTtlSeconds: surge?.stateTtlSeconds,
+    supplyScanLimit: surge?.supplyScanLimit,
+    maxAgeMs,
+    nowMs,
+    enabled: Boolean(surge?.enabled),
+  });
+  const effectiveRadiusMeters = surgeDecision.enabled ? surgeDecision.radiusMeters : radiusMeters;
+
   const { candidates, stats } = await selectEligibleRiders({
     prisma,
     redis,
     city,
     pickupLat: restaurant.lat,
     pickupLng: restaurant.lng,
-    radiusMeters,
+    radiusMeters: effectiveRadiusMeters,
     pageSize,
     maxScanCandidates,
     maxAgeMs,
@@ -273,6 +295,7 @@ export async function findEligibleRidersForOrder({
       reason: 'NO_ELIGIBLE_RIDERS',
       retry,
       stats,
+      surge: surgeDecision,
     };
   }
 
@@ -282,5 +305,6 @@ export async function findEligibleRidersForOrder({
     candidate: candidates[0],
     candidates,
     stats,
+    surge: surgeDecision,
   };
 }

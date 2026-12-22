@@ -78,7 +78,12 @@ test('reads API and worker configs with defaults in development', () => {
     REDIS_URL: base.REDIS_URL,
     DB_POOL_MAX: 5,
     WORKER_CONCURRENCY: 5,
+    SURGE_ENABLED: false,
   });
+  expect(readWorkerConfig({ ...base, SURGE_ENABLED: 'true' }).SURGE_ENABLED).toBe(true);
+  expect(() => readWorkerConfig({ ...base, SURGE_ENABLED: 'yes' })).toThrow(
+    /^Missing or invalid configuration: SURGE_ENABLED$/,
+  );
   expect(readDatabaseConfig(base)).toEqual({
     DATABASE_URL: base.DATABASE_URL,
     DB_POOL_MAX: 5,

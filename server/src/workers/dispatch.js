@@ -52,6 +52,8 @@ export function createDispatchWorker({
   offerTtlSeconds,
   maxRetries,
   retryBackoffSeconds,
+  surgeEnabled = false,
+  surge = {},
   concurrency = 5,
   prefix = DEFAULT_QUEUE_PREFIX,
   onOrderReady,
@@ -79,6 +81,7 @@ export function createDispatchWorker({
         offerTtlSeconds,
         maxRetries,
         retryBackoffSeconds,
+        surge: { enabled: surgeEnabled, ...surge },
         jobId: job.id,
       });
     }

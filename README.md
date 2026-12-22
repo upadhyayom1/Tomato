@@ -77,6 +77,7 @@ Use `npm run dev` and `npm run worker:dev` for watch mode. In production (`NODE_
 - `PAYMENT_WEBHOOK_SECRET`: Shared HMAC-SHA256 secret used to verify `POST /api/payments/webhook`.
 - `PAYMENT_WEBHOOK_TOLERANCE_SECONDS`: Optional webhook signature freshness window in seconds (default `300`, range `30`–`3600`).
 - `ENABLE_EVAL_ACTORS`: `true` or `false` (default `false`). Must be `true` only on evaluation deployments to mount `POST /api/eval/actors`.
+- `SURGE_ENABLED`: `true` or `false` (default `false`). Enables surge-aware search radius expansion in the dispatch worker.
 
 ## Evaluation actors and menu discovery
 
@@ -127,6 +128,11 @@ For valid `payment.succeeded` events, it locks `Order` then `Payment`, rejects m
 - Riders with `capacity >= 2` can carry up to two active orders on one planned route (`Route` and `RouteStop` models with `PICKUP` / `DROPOFF` sequence constraints). Capacity-1 riders never batch.
 - During both offer creation and lock-held offer acceptance, `planBatchRoute` evaluates all pickup-before-dropoff permutations (respecting any already-completed pickup stops) against two bounds: pickup proximity (`maxPickupDistanceMeters = 1500`) and added ETA detour (`maxDetourSeconds = 300`) enforced for **both** orders. If the second order violates compatibility under lock at accept time, acceptance returns `409 ROUTE_INCOMPATIBLE`.
 - Marking an order `PICKED_UP` or `DELIVERED` completes its corresponding route stop; `CANCELLED` removes its incomplete stops cleanly. Per-order SSE ETAs walk only the caller's own remaining stops without exposing sibling orders.
+
+## Surge-aware assignment
+
+- Enabled by `SURGE_ENABLED=true` on the worker (default `false`). Pickup demand is grouped into `0.02°` grid cells (`waiting READY` orders with no active assignment and no live `PENDING` offer divided by fresh online available rider slots within the `5000m` base radius). Zero supply with waiting orders is tracked explicitly (`ratio: null, zeroSupply: true`).
+- Hysteresis state persists per cell in Redis (`surge:{city}:area:{latCell}:{lngCell}`): enters surge at `ratio >= 2.0` or zero supply, holds until `ratio < 1.3`, expands in bounded stages (`[5000, 7500, 10000]`, hard cap `10000m`), and logs safe scalar metrics (`dispatch.surge_evaluated`). Nearest-first ordering, freshness (`< 60s`), exclusions, and capacity checks remain strictly enforced.
 
 ## Customer SSE tracking and ETA
 
@@ -195,7 +201,7 @@ Both `src/server.js` and `src/worker.js` handle `SIGTERM` and `SIGINT` with a si
 
 Use `src/logger.js` once at the boundary handling a failure. Throw errors from services and let the Express error middleware (`log.requestError`) or BullMQ worker boundary (`log.workerError`) log them. JSON lines go to stdout for `info` and stderr for `warn` and `error`.
 
-Allowed structured fields are fixed: `time`, `level`, `event`, `code`, `request_id`, `status`, `method`, `port`, `dependency`, `role`, `queue`, `job_id`, `attempt`, `duration_ms`, `signal`, `concurrency`, and `policy`. Runtime error codes are mapped through an explicit allowlist (`classifyErrorCode`) so raw exceptions, URLs, credentials, bodies, tokens, and headers never enter logs.
+Allowed structured fields are fixed: `time`, `level`, `event`, `code`, `request_id`, `status`, `method`, `port`, `dependency`, `role`, `queue`, `job_id`, `attempt`, `duration_ms`, `signal`, `concurrency`, `policy`, `radius_m`, `surge_active`, `waiting_orders`, `available_slots`, and `limit`. Runtime error codes are mapped through an explicit allowlist (`classifyErrorCode`) so raw exceptions, URLs, credentials, bodies, tokens, and headers never enter logs.
 
 ## Data model
 
