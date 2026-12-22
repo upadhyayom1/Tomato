@@ -150,6 +150,11 @@ For valid `payment.succeeded` events, it locks `Order` then `Payment`, rejects m
 
 - `GET /api/orders/:id/track` (owning customer JWT only via `Authorization: Bearer`): validates ownership before sending SSE headers (`X-Accel-Buffering: no`, `Cache-Control: no-cache, no-transform`), subscribes to Redis Pub/Sub (`orders:{city}:updates` and `riders:{city}:updates`) **before** loading the authoritative PostgreSQL + Redis snapshot, buffers intervening events, discards stale observations (`observed_at_ms <= lastObservedAtMs`), emits `order_status` and `rider_location` (with route-aware Haversine ETA, `roadMultiplier = 1.2`, `speed = 4 m/s`), sends heartbeat comments, cleans up listeners on disconnect, and stops sharing coordinates + closes once the order reaches `DELIVERED` or `CANCELLED`.
 
+```sh
+curl -N -H "Authorization: Bearer $CUSTOMER_JWT" \
+  http://localhost:3000/api/orders/$ORDER_ID/track
+```
+
 ## Grounded support and delay classification
 
 - `POST /api/support/ask` (owning customer JWT): binds three zero-arg read-only tools (`getOrderState`, `getDispatchHistory`, `getEta`) to the verified `(actor, order_id)` scope so neither prompts nor models can cross customers, mutate state, or invent ETAs. Falls back to verified facts whenever an LLM provider is unconfigured or fails (`source: "fallback"`). Candidate rider IDs are never exposed to customers.
@@ -237,3 +242,16 @@ Amounts are integer minor units. The SQL migration adds checks and partial
 unique indexes. Review future migrations for these guards. The capacity check
 bounds rider counters. Dispatch transactions must still update counters and
 offer or assignment rows together under locks to keep them synchronized.
+
+## Architecture and limitations
+
+- **Consistency & locks**: Every mutation acquires PostgreSQL row locks in global order (`Order → Rider → Offer`, or `Order → Payment`) and compares offer deadlines against `clock_timestamp()`, never process clocks or `now()`.
+- **Outbox & idempotency**: State changes, order creation idempotency records, and dispatch triggers (`ORDER_READY`, `OFFER_EXPIRE`) commit atomically in PostgreSQL; BullMQ relays run outside transactions with stable UUID job IDs and reconciler recovery.
+- **Limitations**: ETAs use straight-line Haversine distance scaled by a fixed road multiplier (`1.2`) and speed (`4 m/s`) rather than live traffic routing. Support Q&A falls back deterministically to verified facts when no LLM provider is configured. Two-order route batching and surge radius expansion operate per pickup area using Redis GEO and PostgreSQL state; remote hosting requires setting `DIRECT_URL`, `DATABASE_URL`, `REDIS_URL` (`rediss://` in production), `JWT_SECRET`, `PAYMENT_WEBHOOK_SECRET`, and `ENABLE_EVAL_ACTORS` (on evaluation hosts only) with both API and worker deployed on the same Git revision.
+
+## Local verification results (post-bonus)
+
+- `cd server && npm run db:validate && npm run db:generate && npm run test:db && npm test`: **36 test files / 110 tests passed** (9.32s) across all 3 migrations (`202612210001_initial`, `202612220001_batch_routes`, `202612220002_dispatch_decisions`).
+- `cd client && npm test && npm run build`: **6 / 6 tests passed**, Vite production bundle built cleanly.
+- Embedded G2 simulator checkpoint (`simulator-pg.test.js`, 24 orders, 6 capacity-2 riders, distributed rate limiting enabled): `completed=24`, `failed=0`, `remaining=0`, `peak_observed_active=12`, `arrival_ms=662`, `drain_ms=5486`, `sse_first_event_ms=49.1`, `time_to_first_offer_ms` p50 `293` / p95 `5345`, `completion_ms` p50 `480` / p95 `5501`, all M1–M7 checks `true`.
+- Full remote deployment checks (public URL simulator `default` & `burst` profiles, live `rediss://`, and GitHub visibility/revision audit) depend on external hosting credentials and must be run after deploying both services.
