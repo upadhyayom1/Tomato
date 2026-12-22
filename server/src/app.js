@@ -8,6 +8,7 @@ import { createCatalogRouter } from './modules/orders/catalog.js';
 import { createOrdersRouter } from './modules/orders/routes.js';
 import { createPaymentsRouter } from './modules/payments/routes.js';
 import { createRidersRouter } from './modules/riders/routes.js';
+import { createTrackingRouter } from './modules/tracking/routes.js';
 import { openapi } from './openapi.js';
 
 export function createApp({
@@ -15,6 +16,8 @@ export function createApp({
   tokenService,
   prisma,
   redis,
+  trackingHub,
+  heartbeatMs,
   city,
   enableEvalActors = false,
   paymentWebhookSecret,
@@ -77,7 +80,14 @@ export function createApp({
   }
 
   if (prisma && tokenService) {
-    app.use('/api/orders', createOrdersRouter({ prisma, tokenService }));
+    app.use('/api/orders', createOrdersRouter({ prisma, redis, city, tokenService }));
+  }
+
+  if (prisma && tokenService && trackingHub) {
+    app.use(
+      '/api/orders',
+      createTrackingRouter({ prisma, redis, trackingHub, tokenService, city, heartbeatMs }),
+    );
   }
 
   if ((redis || prisma) && tokenService) {

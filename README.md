@@ -122,6 +122,10 @@ For valid `payment.succeeded` events, it locks `Order` then `Payment`, rejects m
 - `POST /api/riders/:id/offers/:offerId/accept` locks `Order → Rider → Offer`, validates ownership, `PENDING`, `READY`, and `expiresAt > clock_timestamp()` (equality is expired → `409 OFFER_EXPIRED`), atomically converts `reserved - 1, active + 1`, inserts `Assignment`, keeps the order `READY` until pickup, and writes an `ORDER_ASSIGNED` outbox event. Delivery (`DELIVERED`) and cancellation (`CANCELLED`) release active assignments or pending reservations exactly once.
 - Offer expiry propagates `round` and `excluded_rider_ids` from the durable `OFFER_EXPIRE` outbox event into the redispatch `ORDER_READY` event, resets to the next round after exhaustion and backoff (up to `maxRounds`), and skips harmlessly if the offer was already accepted or cancelled.
 
+## Customer SSE tracking and ETA
+
+- `GET /api/orders/:id/track` (owning customer JWT only via `Authorization: Bearer`): validates ownership before sending SSE headers (`X-Accel-Buffering: no`, `Cache-Control: no-cache, no-transform`), subscribes to Redis Pub/Sub (`orders:{city}:updates` and `riders:{city}:updates`) **before** loading the authoritative PostgreSQL + Redis snapshot, buffers intervening events, discards stale observations (`observed_at_ms <= lastObservedAtMs`), emits `order_status` and `rider_location` (with route-aware Haversine ETA, `roadMultiplier = 1.2`, `speed = 4 m/s`), sends heartbeat comments, cleans up listeners on disconnect, and stops sharing coordinates + closes once the order reaches `DELIVERED` or `CANCELLED`.
+
 ## Authentication and admin provisioning
 
 Protected routes require `Authorization: Bearer <token>`. Verification enforces `HS256`, expiry, `iss`, `aud`, UUID `sub`, and a valid `role` (`CUSTOMER`, `RESTAURANT`, `RIDER`, or `ADMIN`). Both authentication (`401`) and authorization (`403`) failures use the shared error envelope and log once through `log.requestError` without disclosing token values.

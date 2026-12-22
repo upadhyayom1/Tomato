@@ -4,6 +4,7 @@ import { AppError } from '../../errors/appError.js';
 import { createAuthenticate, requireSelfParam } from '../auth/middleware.js';
 import { ROLES } from '../auth/roles.js';
 import { acceptOffer, listActiveOffersForRider } from '../dispatch/offers.js';
+import { publishOrderUpdate } from '../tracking/hub.js';
 import { recordRiderLocation } from './service.js';
 import { validateRiderLocationInput } from './validation.js';
 
@@ -56,6 +57,12 @@ export function createRidersRouter({ redis, prisma, tokenService, city }) {
           prisma,
           riderId: req.actor.id,
           offerId: parsedOfferId.data,
+        });
+        void publishOrderUpdate(redis, {
+          city,
+          orderId: result.order_id,
+          status: result.order_status,
+          riderId: result.rider_id,
         });
         res.status(200).json(result);
       },

@@ -409,6 +409,35 @@ export const openapi = {
         },
       },
     },
+    '/api/orders/{id}/track': {
+      get: {
+        summary: 'Stream real-time order status, assigned rider coordinates, and route-aware ETA via SSE',
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } },
+        ],
+        responses: {
+          200: {
+            description: 'Server-sent events stream (order_status, rider_location, heartbeat comments)',
+            content: { 'text/event-stream': { schema: { type: 'string' } } },
+          },
+          400: {
+            description: 'Invalid order ID',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } },
+          },
+          401: { $ref: '#/components/responses/Unauthorized' },
+          403: { $ref: '#/components/responses/Forbidden' },
+          404: {
+            description: 'Order not found',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } },
+          },
+          503: {
+            description: 'Tracking Pub/Sub unavailable',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } },
+          },
+        },
+      },
+    },
     '/api/payments/webhook': {
       post: {
         summary: 'Verify a signed payment.succeeded webhook and mark the order payment SUCCEEDED',

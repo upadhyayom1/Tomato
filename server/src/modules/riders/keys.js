@@ -13,3 +13,7 @@ export function riderSeenKey(city = DEFAULT_CITY) {
 export function riderUpdatesChannel(city = DEFAULT_CITY) {
   return `riders:${city}:updates`;
 }
+
+export function orderUpdatesChannel(city = DEFAULT_CITY) {
+  return `orders:${city}:updates`;
+}

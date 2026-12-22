@@ -2,20 +2,30 @@ import { createApp } from './app.js';
 import { configErrorCode, readApiConfig } from './config/env.js';
 import { createDatabase } from './infrastructure/database/prisma.js';
 import { createReadinessCheck } from './infrastructure/readiness.js';
-import { closeRedisClient, createApiRedisClient } from './infrastructure/redis/client.js';
+import {
+  closeRedisClient,
+  createApiRedisClient,
+  createSubscriberRedisClient,
+} from './infrastructure/redis/client.js';
 import { classifyErrorCode, log } from './logger.js';
 import { createTokenService } from './modules/auth/tokens.js';
+import { createTrackingHub } from './modules/tracking/hub.js';
 
 const SHUTDOWN_TIMEOUT_MS = 10000;
 
-async function closeResources({ server, redis, database }) {
+async function closeResources({ server, trackingHub, subscriberRedis, redis, database }) {
   if (server) {
     await new Promise(resolve => {
       server.closeIdleConnections?.();
       server.close(() => resolve());
     });
   }
-  await Promise.allSettled([closeRedisClient(redis), database?.close()]);
+  await trackingHub?.close().catch(() => {});
+  await Promise.allSettled([
+    closeRedisClient(subscriberRedis),
+    closeRedisClient(redis),
+    database?.close(),
+  ]);
 }
 
 function start() {
@@ -33,11 +43,21 @@ function start() {
     poolMax: config.DB_POOL_MAX,
   });
   const redis = createApiRedisClient(config.REDIS_URL);
+  const subscriberRedis = createSubscriberRedisClient(config.REDIS_URL);
+  const trackingHub = createTrackingHub({ subscriber: subscriberRedis });
 
   redis.connect().catch(err => {
     log.warn('server.startup_dependency_check_failed', {
       dependency: 'redis',
       role: 'command',
+      code: classifyErrorCode(err, 'REDIS_UNAVAILABLE'),
+    });
+  });
+
+  subscriberRedis.connect().catch(err => {
+    log.warn('server.startup_dependency_check_failed', {
+      dependency: 'redis',
+      role: 'subscriber',
       code: classifyErrorCode(err, 'REDIS_UNAVAILABLE'),
     });
   });
@@ -54,6 +74,7 @@ function start() {
     tokenService,
     prisma: database.prisma,
     redis,
+    trackingHub,
     enableEvalActors: config.ENABLE_EVAL_ACTORS,
     paymentWebhookSecret: config.PAYMENT_WEBHOOK_SECRET,
     paymentWebhookToleranceSeconds: config.PAYMENT_WEBHOOK_TOLERANCE_SECONDS,
@@ -74,7 +95,7 @@ function start() {
     timer.unref?.();
 
     try {
-      await closeResources({ server, redis, database });
+      await closeResources({ server, trackingHub, subscriberRedis, redis, database });
       log.info('server.stopped', { signal });
       process.exitCode = exitCode;
     } catch (err) {
@@ -92,7 +113,7 @@ function start() {
     if (err) {
       const code = err.code === 'EADDRINUSE' ? 'PORT_IN_USE' : 'LISTEN_FAILED';
       log.error('server.listen_failed', { port: config.PORT, code });
-      await closeResources({ redis, database });
+      await closeResources({ trackingHub, subscriberRedis, redis, database });
       process.exitCode = 1;
       return;
     }

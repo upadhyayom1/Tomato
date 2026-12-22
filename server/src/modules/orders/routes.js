@@ -1,6 +1,7 @@
 import express from 'express';
 import { createAuthenticate, requireRole } from '../auth/middleware.js';
 import { ROLES } from '../auth/roles.js';
+import { publishOrderUpdate } from '../tracking/hub.js';
 import { createOrder, getOrderForActor, transitionOrderStatus } from './service.js';
 import {
   validateCreateOrderInput,
@@ -9,7 +10,7 @@ import {
   validateStatusTransitionInput,
 } from './validation.js';
 
-export function createOrdersRouter({ prisma, tokenService }) {
+export function createOrdersRouter({ prisma, redis, city, tokenService }) {
   const router = express.Router();
   const authenticate = createAuthenticate(tokenService);
 
@@ -46,6 +47,11 @@ export function createOrdersRouter({ prisma, tokenService }) {
       actor: req.actor,
       orderId,
       targetStatus,
+    });
+    void publishOrderUpdate(redis, {
+      city,
+      orderId: result.id,
+      status: result.status,
     });
     res.status(200).json(result);
   });
