@@ -592,6 +592,54 @@ export const openapi = {
         },
       },
     },
+    '/api/riders/{id}/offers/{offerId}/accept': {
+      post: {
+        summary: 'Atomically accept a pending unexpired offer and convert reservation to active assignment',
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } },
+          { name: 'offerId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } },
+        ],
+        responses: {
+          200: {
+            description: 'Offer accepted; order stays READY until pickup',
+            headers: {
+              'X-Request-Id': { schema: { type: 'string', format: 'uuid' } },
+            },
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['offer_id', 'order_id', 'rider_id', 'status', 'order_status', 'assigned_at'],
+                  properties: {
+                    offer_id: { type: 'string', format: 'uuid' },
+                    order_id: { type: 'string', format: 'uuid' },
+                    rider_id: { type: 'string', format: 'uuid' },
+                    status: { type: 'string', enum: ['ACCEPTED'] },
+                    order_status: { type: 'string', enum: ['READY'] },
+                    assigned_at: { type: 'string', format: 'date-time' },
+                  },
+                },
+              },
+            },
+          },
+          400: {
+            description: 'Invalid offer ID',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } },
+          },
+          401: { $ref: '#/components/responses/Unauthorized' },
+          403: { $ref: '#/components/responses/Forbidden' },
+          404: {
+            description: 'Offer not found',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } },
+          },
+          409: {
+            description: 'Offer expired, already accepted, cancelled, or order unavailable',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } },
+          },
+        },
+      },
+    },
   },
   components: {
     securitySchemes: {

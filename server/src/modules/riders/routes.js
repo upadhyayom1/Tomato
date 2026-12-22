@@ -1,9 +1,13 @@
 import express from 'express';
+import { z } from 'zod';
+import { AppError } from '../../errors/appError.js';
 import { createAuthenticate, requireSelfParam } from '../auth/middleware.js';
 import { ROLES } from '../auth/roles.js';
-import { listActiveOffersForRider } from '../dispatch/offers.js';
+import { acceptOffer, listActiveOffersForRider } from '../dispatch/offers.js';
 import { recordRiderLocation } from './service.js';
 import { validateRiderLocationInput } from './validation.js';
+
+const offerIdSchema = z.uuid();
 
 export function createRidersRouter({ redis, prisma, tokenService, city }) {
   const router = express.Router();
@@ -35,6 +39,24 @@ export function createRidersRouter({ redis, prisma, tokenService, city }) {
       requireSelfParam('id', [ROLES.RIDER]),
       async (req, res) => {
         const result = await listActiveOffersForRider(prisma, req.actor.id);
+        res.status(200).json(result);
+      },
+    );
+
+    router.post(
+      '/:id/offers/:offerId/accept',
+      authenticate,
+      requireSelfParam('id', [ROLES.RIDER]),
+      async (req, res) => {
+        const parsedOfferId = offerIdSchema.safeParse(req.params.offerId);
+        if (!parsedOfferId.success) {
+          throw AppError.badRequest('INVALID_INPUT', 'Invalid offer id');
+        }
+        const result = await acceptOffer({
+          prisma,
+          riderId: req.actor.id,
+          offerId: parsedOfferId.data,
+        });
         res.status(200).json(result);
       },
     );

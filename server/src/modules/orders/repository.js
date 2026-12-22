@@ -169,6 +169,81 @@ export function findActiveAssignmentForOrder(tx, orderId) {
   });
 }
 
+export function findLatestAssignmentForOrder(tx, orderId) {
+  return tx.assignment.findFirst({
+    where: { orderId },
+    orderBy: [{ assignedAt: 'desc' }, { offerId: 'desc' }],
+    select: { offerId: true, orderId: true, riderId: true, releasedAt: true },
+  });
+}
+
+export function findPendingOfferMetaForOrder(tx, orderId) {
+  return tx.offer.findFirst({
+    where: { orderId, status: 'PENDING' },
+    select: { id: true, riderId: true },
+  });
+}
+
+export async function lockRidersInOrder(tx, riderIds) {
+  const uniqueSorted = [...new Set(riderIds)].sort();
+  if (uniqueSorted.length === 0) return [];
+  return tx.$queryRaw`
+    SELECT id, reserved, active
+    FROM "Rider"
+    WHERE id = ANY(${uniqueSorted}::uuid[])
+    ORDER BY id ASC
+    FOR UPDATE
+  `;
+}
+
+export async function releaseActiveAssignment(tx, { offerId, riderId }) {
+  const released = await tx.$queryRaw`
+    UPDATE "Assignment"
+    SET "releasedAt" = clock_timestamp()
+    WHERE "offerId" = ${offerId}::uuid AND "releasedAt" IS NULL
+    RETURNING "offerId"
+  `;
+  if (released.length === 1) {
+    const updatedRiders = await tx.$queryRaw`
+      UPDATE "Rider"
+      SET active = active - 1
+      WHERE id = ${riderId}::uuid AND active > 0
+      RETURNING id
+    `;
+    if (updatedRiders.length !== 1) {
+      throw new Error('ACTIVE_COUNTER_UNDERFLOW');
+    }
+    return true;
+  }
+  return false;
+}
+
+export async function cancelPendingOfferAndReleaseSlot(tx, { offerId, riderId }) {
+  const locked = await tx.$queryRaw`
+    SELECT id, status
+    FROM "Offer"
+    WHERE id = ${offerId}::uuid
+    FOR UPDATE
+  `;
+  if (!locked[0] || locked[0].status !== 'PENDING') return false;
+
+  await tx.$queryRaw`
+    UPDATE "Offer"
+    SET status = 'CANCELLED'
+    WHERE id = ${offerId}::uuid AND status = 'PENDING'
+  `;
+  const updatedRiders = await tx.$queryRaw`
+    UPDATE "Rider"
+    SET reserved = reserved - 1
+    WHERE id = ${riderId}::uuid AND reserved > 0
+    RETURNING id
+  `;
+  if (updatedRiders.length !== 1) {
+    throw new Error('RESERVATION_COUNTER_UNDERFLOW');
+  }
+  return true;
+}
+
 export async function applyOrderStatusTransition(tx, { orderId, previousStatus, nextStatus }) {
   const updated = await tx.order.update({
     where: { id: orderId },

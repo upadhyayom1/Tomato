@@ -165,9 +165,13 @@ describe.skipIf(!pgAvailable)('order status transitions and cancellation on Post
       .send({ status: 'CANCELLED' })
       .expect(403);
 
-    // Assign rider directly in DB (live dispatch arrives in Modules 11-14).
+    // Assign rider directly in DB keeping Rider.active counter synchronized.
     const offer = await database.prisma.offer.create({
       data: { orderId: order.id, riderId: rider.id, status: 'ACCEPTED' },
+    });
+    await database.prisma.rider.update({
+      where: { id: rider.id },
+      data: { active: 1 },
     });
     await database.prisma.assignment.create({
       data: { offerId: offer.id, orderId: order.id, riderId: rider.id },

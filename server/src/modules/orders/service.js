@@ -2,16 +2,22 @@ import { AppError } from '../../errors/appError.js';
 import { presentCreatedOrder, presentOrderForRole } from './presenter.js';
 import {
   applyOrderStatusTransition,
+  cancelPendingOfferAndReleaseSlot,
   createOrderRecords,
   findActiveAssignmentForOrder,
   findIdempotencyRecord,
+  findLatestAssignmentForOrder,
   findMenuItemsByIds,
   findOrderExists,
   findOrderForActor,
+  findPendingOfferMetaForOrder,
   findRestaurantById,
   lockOrderForTransition,
   lockPaymentForOrder,
+  lockRidersInOrder,
+  releaseActiveAssignment,
 } from './repository.js';
+import { ROLES } from '../auth/roles.js';
 import { resolveTransition } from './transitions.js';
 import { MAX_PG_INT, computeOrderFingerprint } from './validation.js';
 
@@ -176,13 +182,26 @@ export async function transitionOrderStatus({ prisma, actor, orderId, targetStat
     }
 
     const activeAssignment = await findActiveAssignmentForOrder(tx, orderId);
+    let effectiveAssignedRiderId = activeAssignment?.riderId ?? null;
+    if (
+      !activeAssignment
+      && actor.role === ROLES.RIDER
+      && (order.status === 'DELIVERED' || order.status === 'CANCELLED')
+    ) {
+      // Let the rider who held this terminal order's assignment receive 409 on retries.
+      const latestAssignment = await findLatestAssignmentForOrder(tx, orderId);
+      if (latestAssignment?.riderId === actor.id) {
+        effectiveAssignedRiderId = actor.id;
+      }
+    }
+
     const rule = resolveTransition({
       actor,
       order: {
         customerId: order.customerId,
         restaurantId: order.restaurantId,
         status: order.status,
-        assignedRiderId: activeAssignment?.riderId ?? null,
+        assignedRiderId: effectiveAssignedRiderId,
       },
       targetStatus,
     });
@@ -197,7 +216,34 @@ export async function transitionOrderStatus({ prisma, actor, orderId, targetStat
       }
     }
 
-    // Slot release for DELIVERED / CANCELLED with live offers is added in Modules 14-15.
+    if (targetStatus === 'DELIVERED' && activeAssignment) {
+      await lockRidersInOrder(tx, [activeAssignment.riderId]);
+      await releaseActiveAssignment(tx, {
+        offerId: activeAssignment.offerId,
+        riderId: activeAssignment.riderId,
+      });
+    } else if (targetStatus === 'CANCELLED') {
+      const pendingOffer = await findPendingOfferMetaForOrder(tx, orderId);
+      const riderIdsToLock = [
+        ...(activeAssignment ? [activeAssignment.riderId] : []),
+        ...(pendingOffer ? [pendingOffer.riderId] : []),
+      ];
+      // Lock all affected Rider rows in stable ID order after the Order lock.
+      await lockRidersInOrder(tx, riderIdsToLock);
+      if (activeAssignment) {
+        await releaseActiveAssignment(tx, {
+          offerId: activeAssignment.offerId,
+          riderId: activeAssignment.riderId,
+        });
+      }
+      if (pendingOffer) {
+        await cancelPendingOfferAndReleaseSlot(tx, {
+          offerId: pendingOffer.id,
+          riderId: pendingOffer.riderId,
+        });
+      }
+    }
+
     const result = await applyOrderStatusTransition(tx, {
       orderId,
       previousStatus: order.status,

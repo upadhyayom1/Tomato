@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { AppError } from '../../errors/appError.js';
 import { DISPATCH_EVENT_TYPES } from '../../infrastructure/queues/dispatchQueue.js';
 import {
   DEFAULT_MAX_RETRY_ATTEMPTS,
@@ -276,4 +277,157 @@ export async function listActiveOffersForRider(prisma, riderId) {
       order_id: row.order_id,
     })),
   };
+}
+
+function isActiveAssignmentConflict(err) {
+  if (err?.code !== 'P2002') return false;
+  const meta = err.meta ?? {};
+  if (meta.target === 'one_active_assignment') return true;
+  const adapterCause = meta.driverAdapterError?.cause;
+  if (adapterCause?.constraint === 'one_active_assignment') return true;
+  if (typeof adapterCause?.originalMessage === 'string') {
+    return adapterCause.originalMessage.includes('one_active_assignment');
+  }
+  return false;
+}
+
+export async function acceptOffer({ prisma, riderId, offerId }) {
+  try {
+    return await prisma.$transaction(async tx => {
+      const lookup = await tx.offer.findUnique({
+        where: { id: offerId },
+        select: { id: true, orderId: true, riderId: true },
+      });
+      if (!lookup) {
+        throw AppError.notFound('NOT_FOUND', 'Offer not found');
+      }
+
+      // Global lock order: Order -> Rider -> Offer.
+      const orderRows = await tx.$queryRaw`
+        SELECT id, status
+        FROM "Order"
+        WHERE id = ${lookup.orderId}::uuid
+        FOR UPDATE
+      `;
+      const order = orderRows[0];
+      if (!order) {
+        throw AppError.notFound('NOT_FOUND', 'Order not found');
+      }
+
+      const riderRows = await tx.$queryRaw`
+        SELECT id, reserved, active, capacity
+        FROM "Rider"
+        WHERE id = ${lookup.riderId}::uuid
+        FOR UPDATE
+      `;
+      if (!riderRows[0]) {
+        throw AppError.notFound('NOT_FOUND', 'Rider not found');
+      }
+
+      // Use PostgreSQL clock_timestamp() after acquiring locks so waits never extend the deadline.
+      const offerRows = await tx.$queryRaw`
+        SELECT
+          id,
+          "orderId",
+          "riderId",
+          status,
+          ("expiresAt" > clock_timestamp()) AS "isFresh"
+        FROM "Offer"
+        WHERE id = ${offerId}::uuid
+        FOR UPDATE
+      `;
+      const offer = offerRows[0];
+      if (!offer) {
+        throw AppError.notFound('NOT_FOUND', 'Offer not found');
+      }
+
+      if (offer.riderId !== riderId) {
+        throw AppError.forbidden('FORBIDDEN', 'You do not have permission to accept this offer');
+      }
+
+      if (offer.status === 'EXPIRED') {
+        throw AppError.conflict('OFFER_EXPIRED', 'This offer has expired.');
+      }
+      if (offer.status === 'ACCEPTED') {
+        throw AppError.conflict('OFFER_ALREADY_ACCEPTED', 'This offer has already been accepted.');
+      }
+      if (offer.status !== 'PENDING') {
+        throw AppError.conflict('OFFER_NOT_PENDING', 'This offer is no longer available.');
+      }
+
+      // Equality counts as expired; expiry worker/reconciler performs the single slot release.
+      if (!offer.isFresh) {
+        throw AppError.conflict('OFFER_EXPIRED', 'This offer has expired.');
+      }
+
+      if (order.status !== 'READY') {
+        throw AppError.conflict('ORDER_NOT_READY', 'Order is not ready for assignment.');
+      }
+
+      const existingAssignment = await tx.assignment.findFirst({
+        where: { orderId: order.id, releasedAt: null },
+        select: { offerId: true },
+      });
+      if (existingAssignment) {
+        throw AppError.conflict('ALREADY_ASSIGNED', 'Order already has an active assignment.');
+      }
+
+      const updatedOffers = await tx.$queryRaw`
+        UPDATE "Offer"
+        SET status = 'ACCEPTED'
+        WHERE id = ${offer.id}::uuid AND status = 'PENDING'
+        RETURNING id
+      `;
+      if (updatedOffers.length !== 1) {
+        throw AppError.conflict('OFFER_NOT_PENDING', 'This offer is no longer available.');
+      }
+
+      const updatedRiders = await tx.$queryRaw`
+        UPDATE "Rider"
+        SET reserved = reserved - 1,
+            active = active + 1
+        WHERE id = ${offer.riderId}::uuid AND reserved > 0
+        RETURNING id
+      `;
+      if (updatedRiders.length !== 1) {
+        throw new Error('RESERVATION_COUNTER_UNDERFLOW');
+      }
+
+      const assignmentRows = await tx.$queryRaw`
+        INSERT INTO "Assignment" ("offerId", "orderId", "riderId", "assignedAt")
+        VALUES (${offer.id}::uuid, ${order.id}::uuid, ${offer.riderId}::uuid, clock_timestamp())
+        RETURNING "assignedAt"
+      `;
+      const assignedAt = assignmentRows[0].assignedAt;
+
+      await tx.outboxEvent.create({
+        data: {
+          orderId: order.id,
+          type: 'ORDER_ASSIGNED',
+          payload: {
+            order_id: order.id,
+            offer_id: offer.id,
+            rider_id: offer.riderId,
+            status: 'READY',
+            occurred_at: assignedAt.toISOString(),
+          },
+        },
+      });
+
+      // Accepting an offer keeps the order READY until physical pickup.
+      return {
+        offer_id: offer.id,
+        order_id: order.id,
+        rider_id: offer.riderId,
+        status: 'ACCEPTED',
+        order_status: order.status,
+        assigned_at: assignedAt.toISOString(),
+      };
+    });
+  } catch (err) {
+    if (isActiveAssignmentConflict(err)) {
+      throw AppError.conflict('ALREADY_ASSIGNED', 'Order already has an active assignment.');
+    }
+    throw err;
+  }
 }
