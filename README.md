@@ -126,6 +126,11 @@ For valid `payment.succeeded` events, it locks `Order` then `Payment`, rejects m
 
 - `GET /api/orders/:id/track` (owning customer JWT only via `Authorization: Bearer`): validates ownership before sending SSE headers (`X-Accel-Buffering: no`, `Cache-Control: no-cache, no-transform`), subscribes to Redis Pub/Sub (`orders:{city}:updates` and `riders:{city}:updates`) **before** loading the authoritative PostgreSQL + Redis snapshot, buffers intervening events, discards stale observations (`observed_at_ms <= lastObservedAtMs`), emits `order_status` and `rider_location` (with route-aware Haversine ETA, `roadMultiplier = 1.2`, `speed = 4 m/s`), sends heartbeat comments, cleans up listeners on disconnect, and stops sharing coordinates + closes once the order reaches `DELIVERED` or `CANCELLED`.
 
+## Grounded support and delay classification
+
+- `POST /api/support/ask` (owning customer JWT): binds three zero-arg read-only tools (`getOrderState`, `getDispatchHistory`, `getEta`) to the verified `(actor, order_id)` scope so neither prompts nor models can cross customers, mutate state, or invent ETAs. Falls back to verified facts whenever an LLM provider is unconfigured or fails (`source: "fallback"`). Candidate rider IDs are never exposed to customers.
+- `GET /api/admin/orders/:id/delay-evidence` (admin JWT): returns deterministic delay classifications (`RESTAURANT_DELAY`, `RIDER_SHORTAGE`, `OFFER_TIMEOUT`, `RIDER_OFFLINE`, `PICKUP_DELAY`, `DELIVERY_DELAY`, or `UNKNOWN`) with supporting signals and documented thresholds (`prep=900s`, `pickup=600s`, `delivery=1800s`, `rider_stale=60s`).
+
 ## Authentication and admin provisioning
 
 Protected routes require `Authorization: Bearer <token>`. Verification enforces `HS256`, expiry, `iss`, `aud`, UUID `sub`, and a valid `role` (`CUSTOMER`, `RESTAURANT`, `RIDER`, or `ADMIN`). Both authentication (`401`) and authorization (`403`) failures use the shared error envelope and log once through `log.requestError` without disclosing token values.

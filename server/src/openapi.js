@@ -669,6 +669,65 @@ export const openapi = {
         },
       },
     },
+    '/api/support/ask': {
+      post: {
+        summary: 'Answer a customer question grounded strictly in ownership-scoped order, dispatch, and ETA tools',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                additionalProperties: false,
+                required: ['order_id', 'question'],
+                properties: {
+                  order_id: { type: 'string', format: 'uuid' },
+                  question: { type: 'string', minLength: 1, maxLength: 1000 },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          200: {
+            description: 'Grounded support response with verified facts and tool call trace',
+            content: { 'application/json': { schema: { type: 'object' } } },
+          },
+          400: {
+            description: 'Invalid support payload',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } },
+          },
+          401: { $ref: '#/components/responses/Unauthorized' },
+          403: { $ref: '#/components/responses/Forbidden' },
+          404: {
+            description: 'Order not found',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } },
+          },
+        },
+      },
+    },
+    '/api/admin/orders/{id}/delay-evidence': {
+      get: {
+        summary: 'Inspect classified operational delay evidence and thresholds for an order (admin only)',
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } },
+        ],
+        responses: {
+          200: {
+            description: 'Delay evidence classification and supporting timestamps/counts',
+            content: { 'application/json': { schema: { type: 'object' } } },
+          },
+          401: { $ref: '#/components/responses/Unauthorized' },
+          403: { $ref: '#/components/responses/Forbidden' },
+          404: {
+            description: 'Order not found',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } },
+          },
+        },
+      },
+    },
   },
   components: {
     securitySchemes: {
