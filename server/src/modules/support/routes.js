@@ -6,6 +6,7 @@ import { validateOrderId } from '../orders/validation.js';
 import {
   answerSupportQuestion,
   getAdminDelayEvidence,
+  getAdminDispatchDecisions,
   validateSupportAskInput,
 } from './service.js';
 
@@ -45,6 +46,15 @@ export function createAdminOpsRouter({ prisma, redis, city, tokenService, delayT
       city,
       orderId,
       thresholds: delayThresholds,
+    });
+    res.status(200).json(result);
+  });
+
+  router.get('/orders/:id/dispatch-decisions', authenticate, limitAdmin, requireRole(ROLES.ADMIN), async (req, res) => {
+    const orderId = validateOrderId(req.params.id);
+    const result = await getAdminDispatchDecisions({
+      prisma,
+      orderId,
     });
     res.status(200).json(result);
   });

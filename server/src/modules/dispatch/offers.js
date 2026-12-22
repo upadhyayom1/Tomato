@@ -13,6 +13,7 @@ import {
   findEligibleRidersForOrder,
   scheduleDispatchRetryOutbox,
 } from './candidates.js';
+import { recordDispatchDecision } from './decisions.js';
 import {
   loadActiveOrdersForRider,
   replaceRiderPendingRouteStops,
@@ -220,6 +221,7 @@ export async function dispatchOrderWithOffers({
   nowMs,
 }) {
   let triedCount = 0;
+  let batchRejectedCount = 0;
   let lastStats = null;
   let lastSurge = null;
 
@@ -245,6 +247,20 @@ export async function dispatchOrderWithOffers({
     });
 
     if (selection.outcome !== 'selected') {
+      if (selection.stats) {
+        await recordDispatchDecision(prisma, {
+          orderId,
+          outboxEventId: jobId,
+          round,
+          retryAttempt,
+          radiusMeters,
+          stats: selection.stats,
+          surge: selection.surge,
+          batchRejectedCount,
+          outcome: selection.outcome,
+          reason: selection.reason ?? null,
+        });
+      }
       return { ...selection, triedCount };
     }
 
@@ -264,7 +280,26 @@ export async function dispatchOrderWithOffers({
         excludedRiderIds,
       });
 
+      if (reservation.batchRejected) {
+        batchRejectedCount += 1;
+      }
+
       if (reservation.created) {
+        await recordDispatchDecision(prisma, {
+          orderId,
+          outboxEventId: jobId,
+          round,
+          retryAttempt,
+          radiusMeters,
+          stats: lastStats,
+          surge: lastSurge,
+          batchRejectedCount,
+          selectedRiderId: candidate.riderId,
+          selectedDistanceMeters: candidate.distanceMeters,
+          batchDetourSeconds: reservation.batched ? reservation.batchDetourSeconds : null,
+          outcome: 'offer_created',
+          reason: lastSurge?.active ? lastSurge.reason : null,
+        });
         return {
           outcome: 'offer_created',
           order_id: orderId,
@@ -278,6 +313,18 @@ export async function dispatchOrderWithOffers({
       }
 
       if (reservation.terminal) {
+        await recordDispatchDecision(prisma, {
+          orderId,
+          outboxEventId: jobId,
+          round,
+          retryAttempt,
+          radiusMeters,
+          stats: lastStats,
+          surge: lastSurge,
+          batchRejectedCount,
+          outcome: 'skipped',
+          reason: reservation.reason ?? null,
+        });
         return {
           outcome: 'skipped',
           reason: reservation.reason,
@@ -287,7 +334,7 @@ export async function dispatchOrderWithOffers({
           triedCount,
         };
       }
-      // On rider contention (full/missing), release locks and try the next candidate.
+      // On rider contention (full/missing/batch rejected), release locks and try the next candidate.
     }
   }
 
@@ -302,8 +349,22 @@ export async function dispatchOrderWithOffers({
     jobId,
   });
 
+  const outcome = retry.scheduled ? 'retry_scheduled' : retry.exhausted ? 'exhausted' : 'skipped';
+  await recordDispatchDecision(prisma, {
+    orderId,
+    outboxEventId: jobId,
+    round,
+    retryAttempt,
+    radiusMeters,
+    stats: lastStats,
+    surge: lastSurge,
+    batchRejectedCount,
+    outcome,
+    reason: 'CANDIDATE_CONTENTION',
+  });
+
   return {
-    outcome: retry.scheduled ? 'retry_scheduled' : retry.exhausted ? 'exhausted' : 'skipped',
+    outcome,
     reason: 'CANDIDATE_CONTENTION',
     retry,
     stats: lastStats,

@@ -1,3 +1,4 @@
+import { summarizeDispatchDecisions } from '../dispatch/decisions.js';
 import { DEFAULT_CITY } from '../riders/keys.js';
 import { getRiderLocation } from '../riders/locationIndex.js';
 import { calculateOrderEta } from '../tracking/eta.js';
@@ -53,6 +54,17 @@ export function createSupportTools({
           take: 10,
           select: { type: true, payload: true, createdAt: true },
         },
+        dispatchDecisions: {
+          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+          take: 50,
+          select: {
+            radiusMeters: true,
+            batchRejectedCount: true,
+            surgeActive: true,
+            outcome: true,
+            reason: true,
+          },
+        },
       },
     });
     return cachedOrder;
@@ -88,6 +100,7 @@ export function createSupportTools({
     }
 
     const activeOffer = order.offers.find(o => o.assignment && o.assignment.releasedAt === null) ?? null;
+    const decisionSummary = summarizeDispatchDecisions(order.dispatchDecisions ?? []);
     return {
       order_id: order.id,
       offer_counts: counts,
@@ -97,7 +110,11 @@ export function createSupportTools({
         expires_at: o.expiresAt.toISOString(),
       })),
       assigned: Boolean(activeOffer),
-      shortage_retry_count: order.events.filter(e => e.payload?.reason === 'NO_ELIGIBLE_RIDERS').length,
+      shortage_retry_count: Math.max(
+        order.events.filter(e => e.payload?.reason === 'NO_ELIGIBLE_RIDERS').length,
+        decisionSummary.no_eligible_count,
+      ),
+      decision_summary: decisionSummary,
     };
   }
 
@@ -183,6 +200,7 @@ export function createSupportTools({
       riderLocation: cachedLocation,
       redisHealthy,
       recentOutboxEvents: order.events,
+      dispatchDecisions: order.dispatchDecisions ?? [],
       nowMs,
       thresholds,
     });

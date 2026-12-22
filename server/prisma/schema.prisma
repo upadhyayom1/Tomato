@@ -101,9 +101,10 @@ model Order {
   history      StatusChange[]
   payment      Payment?
   creation     IdempotencyRecord?
-  offers       Offer[]
-  events       OutboxEvent[]
-  routeStops   RouteStop[]
+  offers            Offer[]
+  events            OutboxEvent[]
+  routeStops        RouteStop[]
+  dispatchDecisions DispatchDecision[]
 
   @@unique([id, customerId])
   @@index([customerId, createdAt])
@@ -229,4 +230,30 @@ model RouteStop {
   @@unique([orderId, type])
   @@index([routeId, completedAt, sequence])
   @@index([orderId])
+}
+
+model DispatchDecision {
+  id                     String   @id @default(uuid()) @db.Uuid
+  orderId                String   @db.Uuid
+  order                  Order    @relation(fields: [orderId], references: [id])
+  outboxEventId          String?  @db.Uuid
+  round                  Int      @default(1)
+  retryAttempt           Int      @default(0)
+  radiusMeters           Int
+  nearbyCount            Int      @default(0)
+  staleCount             Int      @default(0)
+  fullCount              Int      @default(0)
+  excludedCount          Int      @default(0)
+  batchRejectedCount     Int      @default(0)
+  selectedRiderId        String?  @db.Uuid
+  selectedDistanceMeters Float?
+  surgeActive            Boolean  @default(false)
+  surgeRatio             Float?
+  surgeZeroSupply        Boolean  @default(false)
+  batchDetourSeconds     Int?
+  outcome                String
+  reason                 String?
+  createdAt              DateTime @default(now()) @db.Timestamptz
+
+  @@index([orderId, createdAt])
 }

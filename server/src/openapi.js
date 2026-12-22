@@ -737,6 +737,29 @@ export const openapi = {
             description: 'Order not found',
             content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } },
           },
+          429: { $ref: '#/components/responses/TooManyRequests' },
+        },
+      },
+    },
+    '/api/admin/orders/{id}/dispatch-decisions': {
+      get: {
+        summary: 'Inspect compact explainable dispatch attempt timeline for an order (admin only)',
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } },
+        ],
+        responses: {
+          200: {
+            description: 'Ordered list of dispatch attempt decisions without full location trails',
+            content: { 'application/json': { schema: { type: 'object' } } },
+          },
+          401: { $ref: '#/components/responses/Unauthorized' },
+          403: { $ref: '#/components/responses/Forbidden' },
+          404: {
+            description: 'Order not found',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } },
+          },
+          429: { $ref: '#/components/responses/TooManyRequests' },
         },
       },
     },

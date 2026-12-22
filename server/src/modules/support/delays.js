@@ -24,6 +24,7 @@ export function classifyDelayEvidence({
   riderLocation = null,
   redisHealthy = true,
   recentOutboxEvents = [],
+  dispatchDecisions = [],
   nowMs = Date.now(),
   thresholds = DEFAULT_DELAY_THRESHOLDS,
 }) {
@@ -34,9 +35,13 @@ export function classifyDelayEvidence({
   const deliveredMs = findStageTimestampMs(history, 'DELIVERED');
 
   const expiredOffers = offers.filter(offer => offer.status === 'EXPIRED').length;
-  const shortageEvents = recentOutboxEvents.filter(
+  const shortageOutboxEvents = recentOutboxEvents.filter(
     event => event.type === 'ORDER_READY' && event.payload?.reason === 'NO_ELIGIBLE_RIDERS',
   ).length;
+  const shortageDecisions = dispatchDecisions.filter(
+    decision => decision.reason === 'NO_ELIGIBLE_RIDERS',
+  ).length;
+  const shortageEvents = Math.max(shortageOutboxEvents, shortageDecisions);
 
   let category = 'UNKNOWN';
 

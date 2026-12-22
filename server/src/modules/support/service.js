@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { AppError } from '../../errors/appError.js';
 import { classifyErrorCode, log } from '../../logger.js';
 import { orderOwnerWhere } from '../auth/authorization.js';
+import { listDispatchDecisionsForOrder } from '../dispatch/decisions.js';
 import { findOrderExists } from '../orders/repository.js';
 import { DEFAULT_CITY } from '../riders/keys.js';
 import { DEFAULT_DELAY_THRESHOLDS } from './delays.js';
@@ -97,6 +98,7 @@ export async function answerSupportQuestion({
     eta_fresh: eta.fresh,
     expired_offer_count: dispatchHistory.offer_counts.expired,
     shortage_retry_count: dispatchHistory.shortage_retry_count,
+    decision_summary: dispatchHistory.decision_summary,
   };
 
   let answer = buildVerifiedFallbackAnswer({ orderState, eta, dispatchHistory, delayEvidence });
@@ -172,6 +174,20 @@ export async function getAdminDelayEvidence({
     assigned: orderState.assigned,
     eta,
     dispatch_summary: dispatchHistory.offer_counts,
+    decision_summary: dispatchHistory.decision_summary,
     delay_evidence: delayEvidence,
+  };
+}
+
+export async function getAdminDispatchDecisions({ prisma, orderId }) {
+  const exists = await findOrderExists(prisma, orderId);
+  if (!exists) {
+    throw AppError.notFound('NOT_FOUND', 'Order not found');
+  }
+
+  const decisions = await listDispatchDecisionsForOrder(prisma, orderId);
+  return {
+    order_id: orderId,
+    decisions,
   };
 }
