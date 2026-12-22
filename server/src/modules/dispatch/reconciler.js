@@ -1,7 +1,11 @@
 import { DISPATCH_EVENT_TYPES, DISPATCH_QUEUE } from '../../infrastructure/queues/dispatchQueue.js';
 import { classifyErrorCode, log } from '../../logger.js';
 
-export async function expireSingleOffer(prisma, offerId, { redispatch = true } = {}) {
+export async function expireSingleOffer(
+  prisma,
+  offerId,
+  { redispatch = true, round, excludedRiderIds } = {},
+) {
   return prisma.$transaction(async tx => {
     const candidate = await tx.offer.findUnique({
       where: { id: offerId },
@@ -70,7 +74,41 @@ export async function expireSingleOffer(prisma, offerId, { redispatch = true } =
     });
 
     let redispatched = false;
+    let nextExcludedRiderIds = [];
+    let propagatedRound = Number.isInteger(round) ? round : 1;
+
     if (redispatch && order.status === 'READY' && !activeAssignment) {
+      // Recover round & excluded riders from the durable OFFER_EXPIRE outbox row if omitted.
+      let storedExcluded = [];
+      if (excludedRiderIds === undefined || round === undefined) {
+        const expireRows = await tx.$queryRaw`
+          SELECT payload
+          FROM "OutboxEvent"
+          WHERE "orderId" = ${order.id}::uuid
+            AND type = ${DISPATCH_EVENT_TYPES.OFFER_EXPIRE}
+            AND payload->>'offer_id' = ${offer.id}
+          ORDER BY "createdAt" DESC
+          LIMIT 1
+        `;
+        const storedPayload = expireRows[0]?.payload;
+        if (storedPayload) {
+          if (round === undefined && Number.isInteger(storedPayload.round)) {
+            propagatedRound = storedPayload.round;
+          }
+          if (Array.isArray(storedPayload.excluded_rider_ids)) {
+            storedExcluded = storedPayload.excluded_rider_ids;
+          }
+        }
+      }
+
+      nextExcludedRiderIds = [
+        ...new Set([
+          ...(Array.isArray(excludedRiderIds) ? excludedRiderIds : []),
+          ...storedExcluded,
+          offer.riderId,
+        ]),
+      ];
+
       await tx.outboxEvent.create({
         data: {
           orderId: order.id,
@@ -79,14 +117,23 @@ export async function expireSingleOffer(prisma, offerId, { redispatch = true } =
             order_id: order.id,
             reason: 'OFFER_EXPIRED',
             expired_offer_id: offer.id,
-            excluded_rider_ids: [offer.riderId],
+            round: propagatedRound,
+            retry_attempt: 0,
+            excluded_rider_ids: nextExcludedRiderIds,
           },
         },
       });
       redispatched = true;
     }
 
-    return { expired: true, orderId: order.id, riderId: offer.riderId, redispatched };
+    return {
+      expired: true,
+      orderId: order.id,
+      riderId: offer.riderId,
+      round: propagatedRound,
+      excludedRiderIds: nextExcludedRiderIds,
+      redispatched,
+    };
   });
 }
 

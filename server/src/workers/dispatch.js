@@ -111,9 +111,16 @@ export function createDispatchWorker({
           }
         }
       } else if (eventType === DISPATCH_EVENT_TYPES.OFFER_EXPIRE) {
-        const offerId = job.data?.payload?.offer_id;
+        const payload = job.data?.payload ?? {};
+        const offerId = payload.offer_id;
         result = offerId
-          ? await onOfferExpire(offerId, { redispatch: true })
+          ? await onOfferExpire(offerId, {
+            redispatch: true,
+            round: Number.isInteger(payload.round) ? payload.round : undefined,
+            excludedRiderIds: Array.isArray(payload.excluded_rider_ids)
+              ? payload.excluded_rider_ids
+              : undefined,
+          })
           : { outcome: 'skipped', reason: 'MISSING_OFFER_ID' };
       } else {
         result = { outcome: 'skipped', reason: 'UNSUPPORTED_EVENT_TYPE' };

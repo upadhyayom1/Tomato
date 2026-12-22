@@ -7,6 +7,8 @@ export const DEFAULT_SEARCH_RADIUS_METERS = 5_000;
 export const DEFAULT_PAGE_SIZE = 20;
 export const DEFAULT_MAX_SCAN_CANDIDATES = 200;
 export const DEFAULT_MAX_RETRY_ATTEMPTS = 5;
+export const DEFAULT_MAX_DISPATCH_ROUNDS = 3;
+export const DEFAULT_ROUND_RESET_BACKOFF_SECONDS = 60;
 export const DEFAULT_RETRY_BACKOFF_SECONDS = Object.freeze([5, 10, 20, 30, 60]);
 
 export function computeDispatchRetryBackoffSeconds(
@@ -130,11 +132,16 @@ export async function scheduleDispatchRetryOutbox(
     excludedRiderIds = [],
     reason = 'NO_ELIGIBLE_RIDERS',
     maxRetries = DEFAULT_MAX_RETRY_ATTEMPTS,
+    maxRounds = DEFAULT_MAX_DISPATCH_ROUNDS,
+    roundResetBackoffSeconds = DEFAULT_ROUND_RESET_BACKOFF_SECONDS,
     retryBackoffSeconds = DEFAULT_RETRY_BACKOFF_SECONDS,
     jobId,
   },
 ) {
-  if (retryAttempt >= maxRetries) {
+  const isRoundExhausted = retryAttempt >= maxRetries;
+  const shouldResetRound = isRoundExhausted && excludedRiderIds.length > 0 && round < maxRounds;
+
+  if (isRoundExhausted && !shouldResetRound) {
     log.warn('dispatch.candidates_exhausted', {
       queue: DISPATCH_QUEUE,
       role: 'worker',
@@ -145,7 +152,13 @@ export async function scheduleDispatchRetryOutbox(
     return { scheduled: false, exhausted: true, round, retryAttempt };
   }
 
-  const backoffSeconds = computeDispatchRetryBackoffSeconds(retryAttempt, retryBackoffSeconds);
+  const backoffSeconds = shouldResetRound
+    ? roundResetBackoffSeconds
+    : computeDispatchRetryBackoffSeconds(retryAttempt, retryBackoffSeconds);
+  const nextRound = shouldResetRound ? round + 1 : round;
+  const nextRetryAttempt = shouldResetRound ? 0 : retryAttempt + 1;
+  const nextExcluded = shouldResetRound ? [] : excludedRiderIds;
+  const nextReason = shouldResetRound ? 'ROUND_RESET' : reason;
 
   const created = await prisma.$transaction(async tx => {
     const orderRows = await tx.$queryRaw`
@@ -174,10 +187,10 @@ export async function scheduleDispatchRetryOutbox(
 
     const payload = JSON.stringify({
       order_id: orderId,
-      reason,
-      round,
-      retry_attempt: retryAttempt + 1,
-      excluded_rider_ids: excludedRiderIds,
+      reason: nextReason,
+      round: nextRound,
+      retry_attempt: nextRetryAttempt,
+      excluded_rider_ids: nextExcluded,
     });
 
     await tx.$queryRaw`
@@ -196,9 +209,10 @@ export async function scheduleDispatchRetryOutbox(
   return {
     scheduled: created,
     exhausted: false,
+    roundReset: shouldResetRound,
     backoffSeconds,
-    round,
-    nextRetryAttempt: retryAttempt + 1,
+    round: nextRound,
+    nextRetryAttempt,
   };
 }
 
