@@ -14,6 +14,7 @@
     "queue:test-job": "node --env-file-if-exists=.env scripts/enqueue-test-job.js",
     "admin:provision": "node --env-file-if-exists=.env scripts/provision-admin.js",
     "test": "vitest run",
+    "test:races": "vitest run tests/integration/dispatch-races-pg.test.js",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate deploy",
     "db:validate": "prisma validate",
