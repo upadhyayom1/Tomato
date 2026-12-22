@@ -4,7 +4,7 @@ Express API and BullMQ worker for real-time food delivery dispatch. Use Node.js 
 
 ## Repository layout
 
-- `client/` contains the Vite frontend with four interactive demo roles.
+- `client/` contains the Vite frontend with four connected evaluation roles and an offline preview.
 - `server/` contains the Express API, BullMQ worker, Prisma migrations and backend tests.
 
 ## Frontend
@@ -17,24 +17,15 @@ npm ci
 npm run dev
 ```
 
-Open the address printed by Vite. Use the sun or moon to change themes.
-Choose **Customer → Order food** to place a demo order. Switch to **Restaurant**
-to accept it and mark it ready, then **Rider** to accept, pick up and deliver.
-**Admin** shows active orders and bikes on an illustrative map of Bengaluru.
-Click an order to inspect it or highlight its route. Use the avatar to reset.
+[Open the hosted app](https://tomato-live-om.onrender.com/) · [API reference](https://tomato-live-om.onrender.com/docs) · [Manual test guide](manual_test_guide.md)
 
-The switcher is a demo, not authentication. Orders, payments, notifications,
-ETAs and bike movement are simulated in this browser. Use fictional addresses.
-The client saves the demo state in local storage. Trend lines and prior totals
-use sample history. Order help reads local facts without a model call.
+The default screen creates evaluation accounts and persists orders through Express.
+Switch roles in one tab to pay, prepare, accept and deliver. The admin console requires a private admin JWT.
+The city map is illustrative. Simulated rider pings travel through the real tracking stream.
+Open `/?preview` for the separate sample tour with browser-local orders.
 
-**Order food → Load menu** calls the Express restaurant menu endpoint with a
-restaurant UUID. The Vite dev proxy targets http://localhost:3000 by default.
-Set TOMATO_API_URL when starting Vite to override it. The sample menu works
-without any services. Checkout stays local even with a connected menu.
-
-Run `npm test` for the client rules and `npm run build` to create `client/dist`.
-Serve that directory at the origin root and route /api to Express in production.
+Vite proxies /api to http://localhost:3000 by default. Set TOMATO_API_URL to point it at the evaluation service.
+Run `npm test` and `npm run build` in client/. The combined service serves client/dist and runs the API and worker with `cd server && node src/combined.js`.
 
 ## Backend setup
 
@@ -247,11 +238,11 @@ offer or assignment rows together under locks to keep them synchronized.
 
 - **Consistency & locks**: Every mutation acquires PostgreSQL row locks in global order (`Order → Rider → Offer`, or `Order → Payment`) and compares offer deadlines against `clock_timestamp()`, never process clocks or `now()`.
 - **Outbox & idempotency**: State changes, order creation idempotency records, and dispatch triggers (`ORDER_READY`, `OFFER_EXPIRE`) commit atomically in PostgreSQL; BullMQ relays run outside transactions with stable UUID job IDs and reconciler recovery.
-- **Limitations**: ETAs use straight-line Haversine distance scaled by a fixed road multiplier (`1.2`) and speed (`4 m/s`) rather than live traffic routing. Support Q&A falls back deterministically to verified facts when no LLM provider is configured. Two-order route batching and surge radius expansion operate per pickup area using Redis GEO and PostgreSQL state; remote hosting requires setting `DIRECT_URL`, `DATABASE_URL`, `REDIS_URL` (`rediss://` in production), `JWT_SECRET`, `PAYMENT_WEBHOOK_SECRET`, and `ENABLE_EVAL_ACTORS` (on evaluation hosts only) with both API and worker deployed on the same Git revision.
+- **Limitations**: ETAs use straight-line Haversine distance scaled by a fixed road multiplier (`1.2`) and speed (`4 m/s`) rather than live traffic routing. Support Q&A falls back deterministically to verified facts when no LLM provider is configured. Two-order route batching and surge radius expansion operate per pickup area using Redis GEO and PostgreSQL state; run migrations privately with `DIRECT_URL`. Runtime settings include `DATABASE_URL`, `REDIS_URL` (`rediss://` in production), `JWT_SECRET`, `PAYMENT_WEBHOOK_SECRET`, and `ENABLE_EVAL_ACTORS` (on evaluation hosts only) with both API and worker deployed on the same Git revision.
 
 ## Local verification results (post-bonus)
 
 - `cd server && npm run db:validate && npm run db:generate && npm run test:db && npm test`: **36 test files / 110 tests passed** (9.32s) across all 3 migrations (`202612210001_initial`, `202612220001_batch_routes`, `202612220002_dispatch_decisions`).
 - `cd client && npm test && npm run build`: **6 / 6 tests passed**, Vite production bundle built cleanly.
 - Embedded G2 simulator checkpoint (`simulator-pg.test.js`, 24 orders, 6 capacity-2 riders, distributed rate limiting enabled): `completed=24`, `failed=0`, `remaining=0`, `peak_observed_active=12`, `arrival_ms=662`, `drain_ms=5486`, `sse_first_event_ms=49.1`, `time_to_first_offer_ms` p50 `293` / p95 `5345`, `completion_ms` p50 `480` / p95 `5501`, all M1–M7 checks `true`.
-- Full remote deployment checks (public URL simulator `default` & `burst` profiles, live `rediss://`, and GitHub visibility/revision audit) depend on external hosting credentials and must be run after deploying both services.
+- The hosted evaluation uses Neon and Upstash over TLS. The manual guide distinguishes the small hosted run from the full default and burst benchmarks.
