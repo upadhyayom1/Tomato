@@ -663,7 +663,7 @@ export const openapi = {
             content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } },
           },
           409: {
-            description: 'Offer expired, already accepted, cancelled, or order unavailable',
+            description: 'Offer expired, already accepted, cancelled, route incompatible, or order unavailable',
             content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } },
           },
         },

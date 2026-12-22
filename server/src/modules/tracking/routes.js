@@ -6,6 +6,8 @@ import { findOrderExists } from '../orders/repository.js';
 import { validateOrderId } from '../orders/validation.js';
 import { DEFAULT_CITY } from '../riders/keys.js';
 import { getRiderLocation } from '../riders/locationIndex.js';
+import { computePerOrderRouteEtas } from '../dispatch/batching.js';
+import { loadPendingRouteStopsForOrder } from '../dispatch/routeRepository.js';
 import { calculateOrderEta } from './eta.js';
 
 const TERMINAL_STATUSES = new Set(['DELIVERED', 'CANCELLED']);
@@ -99,27 +101,41 @@ export function createTrackingRouter({
       }
     }
 
-    function emitRiderLocation({ orderStatus, pickup, dropoff, location }) {
+    async function emitRiderLocation({ orderStatus, pickup, dropoff, location }) {
       if (terminal || !location) return;
       const observedAtMs = location.observedAtMs;
       if (typeof observedAtMs !== 'number' || observedAtMs <= lastObservedAtMs) return;
 
-      const eta = calculateOrderEta({
+      const baseEta = calculateOrderEta({
         orderStatus,
         pickup,
         dropoff,
         riderLocation: location,
       });
-      if (!eta.available) return;
+      if (!baseEta.available) return;
 
+      // Use planned multi-stop route ETA when available without exposing sibling order details.
+      let etaSeconds = baseEta.eta_seconds;
+      const routeInfo = await loadPendingRouteStopsForOrder(prisma, orderId).catch(() => null);
+      if (routeInfo && routeInfo.stops.length > 0) {
+        const perOrder = computePerOrderRouteEtas({
+          riderLocation: { lat: location.lat, lng: location.lng },
+          pendingStops: routeInfo.stops,
+        });
+        if (typeof perOrder[orderId] === 'number') {
+          etaSeconds = perOrder[orderId];
+        }
+      }
+
+      if (closed || terminal || observedAtMs <= lastObservedAtMs) return;
       lastObservedAtMs = observedAtMs;
       safeWrite(formatSseEvent('rider_location', {
         order_id: orderId,
         lat: location.lat,
         lng: location.lng,
-        eta_seconds: eta.eta_seconds,
+        eta_seconds: etaSeconds,
         observed_at: new Date(observedAtMs).toISOString(),
-        calculated_at: eta.calculated_at,
+        calculated_at: baseEta.calculated_at,
       }));
     }
 
@@ -138,7 +154,7 @@ export function createTrackingRouter({
         return;
       }
       if (!snapshot || msg.rider_id !== currentRiderId) return;
-      emitRiderLocation({
+      void emitRiderLocation({
         orderStatus: snapshot.status,
         pickup: snapshot.restaurant,
         dropoff: { lat: snapshot.dropLat, lng: snapshot.dropLng },
@@ -211,7 +227,7 @@ export function createTrackingRouter({
           if (assignedRiderId && redis) {
             const location = await getRiderLocation(redis, { city, riderId: assignedRiderId }).catch(() => null);
             if (location && location.fresh) {
-              emitRiderLocation({
+              await emitRiderLocation({
                 orderStatus: latest.status,
                 pickup: latest.restaurant,
                 dropoff: { lat: latest.dropLat, lng: latest.dropLng },

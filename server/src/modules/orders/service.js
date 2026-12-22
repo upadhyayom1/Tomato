@@ -1,6 +1,10 @@
 import { AppError } from '../../errors/appError.js';
 import { presentCreatedOrder, presentOrderForRole } from './presenter.js';
 import {
+  markOrderStopCompleted,
+  removeCancelledOrderFromRiderRoute,
+} from '../dispatch/routeRepository.js';
+import {
   applyOrderStatusTransition,
   cancelPendingOfferAndReleaseSlot,
   createOrderRecords,
@@ -216,8 +220,11 @@ export async function transitionOrderStatus({ prisma, actor, orderId, targetStat
       }
     }
 
-    if (targetStatus === 'DELIVERED' && activeAssignment) {
+    if (targetStatus === 'PICKED_UP' && activeAssignment) {
+      await markOrderStopCompleted(tx, { orderId, type: 'PICKUP' });
+    } else if (targetStatus === 'DELIVERED' && activeAssignment) {
       await lockRidersInOrder(tx, [activeAssignment.riderId]);
+      await markOrderStopCompleted(tx, { orderId, type: 'DROPOFF' });
       await releaseActiveAssignment(tx, {
         offerId: activeAssignment.offerId,
         riderId: activeAssignment.riderId,
@@ -231,6 +238,10 @@ export async function transitionOrderStatus({ prisma, actor, orderId, targetStat
       // Lock all affected Rider rows in stable ID order after the Order lock.
       await lockRidersInOrder(tx, riderIdsToLock);
       if (activeAssignment) {
+        await removeCancelledOrderFromRiderRoute(tx, {
+          riderId: activeAssignment.riderId,
+          orderId,
+        });
         await releaseActiveAssignment(tx, {
           offerId: activeAssignment.offerId,
           riderId: activeAssignment.riderId,

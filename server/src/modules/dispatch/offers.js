@@ -1,6 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { AppError } from '../../errors/appError.js';
 import { DISPATCH_EVENT_TYPES } from '../../infrastructure/queues/dispatchQueue.js';
+import { DEFAULT_CITY, RIDER_MAX_AGE_MS } from '../riders/keys.js';
+import { getRiderLocation } from '../riders/locationIndex.js';
+import { planBatchRoute } from './batching.js';
 import {
   DEFAULT_MAX_RETRY_ATTEMPTS,
   DEFAULT_MAX_SCAN_CANDIDATES,
@@ -10,7 +13,10 @@ import {
   findEligibleRidersForOrder,
   scheduleDispatchRetryOutbox,
 } from './candidates.js';
-import { DEFAULT_CITY, RIDER_MAX_AGE_MS } from '../riders/keys.js';
+import {
+  loadActiveOrdersForRider,
+  replaceRiderPendingRouteStops,
+} from './routeRepository.js';
 
 export const DEFAULT_OFFER_TTL_SECONDS = 30;
 
@@ -31,6 +37,8 @@ export async function reserveRiderAndCreateOffer({
   prisma,
   orderId,
   riderId,
+  riderLocation = null,
+  batching = {},
   offerTtlSeconds = DEFAULT_OFFER_TTL_SECONDS,
   round = 1,
   excludedRiderIds = [],
@@ -39,10 +47,11 @@ export async function reserveRiderAndCreateOffer({
     return await prisma.$transaction(async tx => {
       // Global lock order: Order first, then Rider.
       const orderRows = await tx.$queryRaw`
-        SELECT id, status
-        FROM "Order"
-        WHERE id = ${orderId}::uuid
-        FOR UPDATE
+        SELECT o.id, o.status, o."dropLat", o."dropLng", r.lat AS "pickupLat", r.lng AS "pickupLng"
+        FROM "Order" o
+        JOIN "Restaurant" r ON r.id = o."restaurantId"
+        WHERE o.id = ${orderId}::uuid
+        FOR UPDATE OF o
       `;
       const order = orderRows[0];
       if (!order) {
@@ -81,6 +90,33 @@ export async function reserveRiderAndCreateOffer({
 
       if (rider.reserved + rider.active >= rider.capacity) {
         return { created: false, retryNextCandidate: true, reason: 'RIDER_FULL' };
+      }
+
+      let routePlan = null;
+      if (batching?.enabled !== false && rider.active > 0) {
+        const existingOrders = await loadActiveOrdersForRider(tx, riderId, { excludeOrderId: orderId });
+        if (existingOrders.length > 0) {
+          routePlan = planBatchRoute({
+            riderCapacity: rider.capacity,
+            riderLocation,
+            existingOrders,
+            candidateOrder: {
+              id: order.id,
+              status: order.status,
+              pickup: { lat: order.pickupLat, lng: order.pickupLng },
+              dropoff: { lat: order.dropLat, lng: order.dropLng },
+            },
+            ...batching,
+          });
+          if (!routePlan.feasible) {
+            return {
+              created: false,
+              retryNextCandidate: true,
+              batchRejected: true,
+              reason: routePlan.reason,
+            };
+          }
+        }
       }
 
       const updatedRiders = await tx.$queryRaw`
@@ -149,6 +185,8 @@ export async function reserveRiderAndCreateOffer({
           expiresAt: offer.expiresAt,
         },
         rider: updatedRiders[0],
+        batched: Boolean(routePlan?.batched),
+        batchDetourSeconds: routePlan?.addedDelaySeconds ?? 0,
       };
     });
   } catch (err) {
@@ -176,6 +214,7 @@ export async function dispatchOrderWithOffers({
   maxRetries = DEFAULT_MAX_RETRY_ATTEMPTS,
   retryBackoffSeconds = DEFAULT_RETRY_BACKOFF_SECONDS,
   maxContentionAttempts = 3,
+  batching = {},
   jobId,
   nowMs,
 }) {
@@ -214,6 +253,8 @@ export async function dispatchOrderWithOffers({
         prisma,
         orderId,
         riderId: candidate.riderId,
+        riderLocation: await getRiderLocation(redis, { city, riderId: candidate.riderId }).catch(() => null),
+        batching,
         offerTtlSeconds,
         round,
         excludedRiderIds,
@@ -224,6 +265,8 @@ export async function dispatchOrderWithOffers({
           outcome: 'offer_created',
           order_id: orderId,
           offer: reservation.offer,
+          batched: reservation.batched,
+          batchDetourSeconds: reservation.batchDetourSeconds,
           stats: lastStats,
           triedCount,
         };
@@ -291,7 +334,12 @@ function isActiveAssignmentConflict(err) {
   return false;
 }
 
-export async function acceptOffer({ prisma, riderId, offerId }) {
+export async function acceptOffer({ prisma, riderId, offerId, redis = null, city = DEFAULT_CITY, batching = {} }) {
+  // Read rider location strictly outside the database transaction.
+  const riderLocation = redis
+    ? await getRiderLocation(redis, { city, riderId }).catch(() => null)
+    : null;
+
   try {
     return await prisma.$transaction(async tx => {
       const lookup = await tx.offer.findUnique({
@@ -304,10 +352,11 @@ export async function acceptOffer({ prisma, riderId, offerId }) {
 
       // Global lock order: Order -> Rider -> Offer.
       const orderRows = await tx.$queryRaw`
-        SELECT id, status
-        FROM "Order"
-        WHERE id = ${lookup.orderId}::uuid
-        FOR UPDATE
+        SELECT o.id, o.status, o."dropLat", o."dropLng", r.lat AS "pickupLat", r.lng AS "pickupLng"
+        FROM "Order" o
+        JOIN "Restaurant" r ON r.id = o."restaurantId"
+        WHERE o.id = ${lookup.orderId}::uuid
+        FOR UPDATE OF o
       `;
       const order = orderRows[0];
       if (!order) {
@@ -320,7 +369,8 @@ export async function acceptOffer({ prisma, riderId, offerId }) {
         WHERE id = ${lookup.riderId}::uuid
         FOR UPDATE
       `;
-      if (!riderRows[0]) {
+      const rider = riderRows[0];
+      if (!rider) {
         throw AppError.notFound('NOT_FOUND', 'Rider not found');
       }
 
@@ -372,6 +422,29 @@ export async function acceptOffer({ prisma, riderId, offerId }) {
         throw AppError.conflict('ALREADY_ASSIGNED', 'Order already has an active assignment.');
       }
 
+      // Recheck two-order route compatibility under lock before committing assignment.
+      const existingOrders = await loadActiveOrdersForRider(tx, offer.riderId, {
+        excludeOrderId: order.id,
+      });
+      const routePlan = planBatchRoute({
+        riderCapacity: rider.capacity,
+        riderLocation,
+        existingOrders,
+        candidateOrder: {
+          id: order.id,
+          status: order.status,
+          pickup: { lat: order.pickupLat, lng: order.pickupLng },
+          dropoff: { lat: order.dropLat, lng: order.dropLng },
+        },
+        ...batching,
+      });
+      if (!routePlan.feasible) {
+        throw AppError.conflict(
+          'ROUTE_INCOMPATIBLE',
+          'This order is not compatible with the rider current route.',
+        );
+      }
+
       const updatedOffers = await tx.$queryRaw`
         UPDATE "Offer"
         SET status = 'ACCEPTED'
@@ -400,6 +473,11 @@ export async function acceptOffer({ prisma, riderId, offerId }) {
       `;
       const assignedAt = assignmentRows[0].assignedAt;
 
+      const routeMeta = await replaceRiderPendingRouteStops(tx, {
+        riderId: offer.riderId,
+        stops: routePlan.stops,
+      });
+
       await tx.outboxEvent.create({
         data: {
           orderId: order.id,
@@ -409,6 +487,9 @@ export async function acceptOffer({ prisma, riderId, offerId }) {
             offer_id: offer.id,
             rider_id: offer.riderId,
             status: 'READY',
+            batched: routePlan.batched,
+            route_version: routeMeta.version,
+            added_delay_seconds: routePlan.addedDelaySeconds,
             occurred_at: assignedAt.toISOString(),
           },
         },
@@ -421,6 +502,9 @@ export async function acceptOffer({ prisma, riderId, offerId }) {
         rider_id: offer.riderId,
         status: 'ACCEPTED',
         order_status: order.status,
+        batched: routePlan.batched,
+        route_version: routeMeta.version,
+        added_delay_seconds: routePlan.addedDelaySeconds,
         assigned_at: assignedAt.toISOString(),
       };
     });

@@ -122,6 +122,12 @@ For valid `payment.succeeded` events, it locks `Order` then `Payment`, rejects m
 - `POST /api/riders/:id/offers/:offerId/accept` locks `Order → Rider → Offer`, validates ownership, `PENDING`, `READY`, and `expiresAt > clock_timestamp()` (equality is expired → `409 OFFER_EXPIRED`), atomically converts `reserved - 1, active + 1`, inserts `Assignment`, keeps the order `READY` until pickup, and writes an `ORDER_ASSIGNED` outbox event. Delivery (`DELIVERED`) and cancellation (`CANCELLED`) release active assignments or pending reservations exactly once.
 - Offer expiry propagates `round` and `excluded_rider_ids` from the durable `OFFER_EXPIRE` outbox event into the redispatch `ORDER_READY` event, resets to the next round after exhaustion and backoff (up to `maxRounds`), and skips harmlessly if the offer was already accepted or cancelled.
 
+## Two-order route batching
+
+- Riders with `capacity >= 2` can carry up to two active orders on one planned route (`Route` and `RouteStop` models with `PICKUP` / `DROPOFF` sequence constraints). Capacity-1 riders never batch.
+- During both offer creation and lock-held offer acceptance, `planBatchRoute` evaluates all pickup-before-dropoff permutations (respecting any already-completed pickup stops) against two bounds: pickup proximity (`maxPickupDistanceMeters = 1500`) and added ETA detour (`maxDetourSeconds = 300`) enforced for **both** orders. If the second order violates compatibility under lock at accept time, acceptance returns `409 ROUTE_INCOMPATIBLE`.
+- Marking an order `PICKED_UP` or `DELIVERED` completes its corresponding route stop; `CANCELLED` removes its incomplete stops cleanly. Per-order SSE ETAs walk only the caller's own remaining stops without exposing sibling orders.
+
 ## Customer SSE tracking and ETA
 
 - `GET /api/orders/:id/track` (owning customer JWT only via `Authorization: Bearer`): validates ownership before sending SSE headers (`X-Accel-Buffering: no`, `Cache-Control: no-cache, no-transform`), subscribes to Redis Pub/Sub (`orders:{city}:updates` and `riders:{city}:updates`) **before** loading the authoritative PostgreSQL + Redis snapshot, buffers intervening events, discards stale observations (`observed_at_ms <= lastObservedAtMs`), emits `order_status` and `rider_location` (with route-aware Haversine ETA, `roadMultiplier = 1.2`, `speed = 4 m/s`), sends heartbeat comments, cleans up listeners on disconnect, and stops sharing coordinates + closes once the order reaches `DELIVERED` or `CANCELLED`.

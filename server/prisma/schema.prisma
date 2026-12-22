@@ -36,6 +36,11 @@ enum OfferStatus {
   CANCELLED
 }
 
+enum RouteStopType {
+  PICKUP
+  DROPOFF
+}
+
 model User {
   id         String      @id @default(uuid()) @db.Uuid
   role       Role
@@ -78,6 +83,7 @@ model Rider {
   reserved Int     @default(0)
   active   Int     @default(0)
   offers   Offer[]
+  route    Route?
 }
 
 model Order {
@@ -97,6 +103,7 @@ model Order {
   creation     IdempotencyRecord?
   offers       Offer[]
   events       OutboxEvent[]
+  routeStops   RouteStop[]
 
   @@unique([id, customerId])
   @@index([customerId, createdAt])
@@ -196,5 +203,30 @@ model OutboxEvent {
   publishedAt DateTime? @db.Timestamptz
 
   @@index([publishedAt, availableAt])
+  @@index([orderId])
+}
+
+model Route {
+  id        String      @id @default(uuid()) @db.Uuid
+  riderId   String      @unique @db.Uuid
+  rider     Rider       @relation(fields: [riderId], references: [id])
+  version   Int         @default(1)
+  updatedAt DateTime    @updatedAt @db.Timestamptz
+  stops     RouteStop[]
+}
+
+model RouteStop {
+  id          String        @id @default(uuid()) @db.Uuid
+  routeId     String        @db.Uuid
+  route       Route         @relation(fields: [routeId], references: [id], onDelete: Cascade)
+  orderId     String        @db.Uuid
+  order       Order         @relation(fields: [orderId], references: [id])
+  type        RouteStopType
+  sequence    Int
+  completedAt DateTime?     @db.Timestamptz
+
+  @@unique([routeId, sequence])
+  @@unique([orderId, type])
+  @@index([routeId, completedAt, sequence])
   @@index([orderId])
 }

@@ -57,6 +57,8 @@ export function createRidersRouter({ redis, prisma, tokenService, city }) {
           prisma,
           riderId: req.actor.id,
           offerId: parsedOfferId.data,
+          redis,
+          city,
         });
         void publishOrderUpdate(redis, {
           city,
