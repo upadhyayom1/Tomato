@@ -13,6 +13,7 @@
     "worker:dev": "node --watch --env-file-if-exists=.env src/worker.js",
     "queue:test-job": "node --env-file-if-exists=.env scripts/enqueue-test-job.js",
     "admin:provision": "node --env-file-if-exists=.env scripts/provision-admin.js",
+    "simulate": "node --env-file-if-exists=.env scripts/simulator/run.js",
     "test": "vitest run",
     "test:races": "vitest run tests/integration/dispatch-races-pg.test.js",
     "db:generate": "prisma generate",

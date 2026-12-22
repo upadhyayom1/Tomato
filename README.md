@@ -131,6 +131,17 @@ For valid `payment.succeeded` events, it locks `Order` then `Payment`, rejects m
 - `POST /api/support/ask` (owning customer JWT): binds three zero-arg read-only tools (`getOrderState`, `getDispatchHistory`, `getEta`) to the verified `(actor, order_id)` scope so neither prompts nor models can cross customers, mutate state, or invent ETAs. Falls back to verified facts whenever an LLM provider is unconfigured or fails (`source: "fallback"`). Candidate rider IDs are never exposed to customers.
 - `GET /api/admin/orders/:id/delay-evidence` (admin JWT): returns deterministic delay classifications (`RESTAURANT_DELAY`, `RIDER_SHORTAGE`, `OFFER_TIMEOUT`, `RIDER_OFFLINE`, `PICKUP_DELAY`, `DELIVERY_DELAY`, or `UNKNOWN`) with supporting signals and documented thresholds (`prep=900s`, `pickup=600s`, `delivery=1800s`, `rider_stale=60s`).
 
+## Load simulator (G2 checkpoint)
+
+Run the end-to-end public API simulator against a local or deployed server (with `ENABLE_EVAL_ACTORS=true` and `PAYMENT_WEBHOOK_SECRET` set):
+
+```sh
+npm run simulate -- --url http://127.0.0.1:3000 --profile default
+npm run simulate -- --url http://127.0.0.1:3000 --profile burst
+```
+
+`default` sends 200 orders with 100 moving riders (capacity 2); `burst` spreads 300 orders over 120 seconds. Output reports arrival time separately from drain time, time-to-first-offer p50/p95, completion p50/p95, SSE latency, retries, failures, and M1–M7 contract checks.
+
 ## Authentication and admin provisioning
 
 Protected routes require `Authorization: Bearer <token>`. Verification enforces `HS256`, expiry, `iss`, `aud`, UUID `sub`, and a valid `role` (`CUSTOMER`, `RESTAURANT`, `RIDER`, or `ADMIN`). Both authentication (`401`) and authorization (`403`) failures use the shared error envelope and log once through `log.requestError` without disclosing token values.
