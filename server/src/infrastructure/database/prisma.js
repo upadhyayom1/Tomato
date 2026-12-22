@@ -43,7 +43,7 @@ export function createDatabase({
   });
 
   const adapter = new PrismaPg(pool);
-  const prisma = new PrismaClient({ adapter });
+  const prisma = new PrismaClient({ adapter, transactionOptions: { maxWait: 5000, timeout: 15000 } });
 
   return {
     prisma,

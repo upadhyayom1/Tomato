@@ -159,6 +159,7 @@ export async function checkNoEvictionPolicy(client) {
   try {
     const result = await withTimeout(client.config('GET', 'maxmemory-policy'), 2000, 'TIMEOUT');
     const policy = Array.isArray(result) && result.length >= 2 ? result[1] : null;
+    if (!policy) return { verified: false, policy: null, safe: null };
     if (policy === 'noeviction') {
       return { verified: true, policy, safe: true };
     }
