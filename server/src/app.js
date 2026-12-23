@@ -166,6 +166,12 @@ export function createApp({
   }
 
   app.use(express.static(fileURLToPath(new URL('../../client/dist/', import.meta.url))));
+  // React Router deep links. Unknown API routes must retain JSON 404s.
+  app.get(/^\/(customer|restaurant|rider|admin)(?:\/.*)?$/, (req, res, next) => {
+    if (!req.accepts('html')) return next();
+    res.sendFile(fileURLToPath(new URL('../../client/dist/index.html', import.meta.url)),
+      err => { if (err) next(err.status === 404 ? undefined : err); });
+  });
   app.use(notFound);
   app.use(handleError);
 

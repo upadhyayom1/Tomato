@@ -45,7 +45,7 @@ export function createRidersRouter({ redis, prisma, tokenService, city, rateLimi
       limitOffers,
       requireSelfParam('id', [ROLES.RIDER]),
       async (req, res) => {
-        const result = await listActiveOffersForRider(prisma, req.actor.id);
+        const result = await listActiveOffersForRider(prisma, req.actor.id, req.query.expiry === 'true');
         res.status(200).json(result);
       },
     );

@@ -25,7 +25,7 @@ export function createEvaluationRouter({
 
   router.post('/actors', limitEval, async (req, res) => {
     const input = validateEvalActorsInput(req.body);
-    const result = await createEvalActors({ prisma, tokenService, input });
+    const result = await createEvalActors({ prisma, tokenService, input, storefront: req.query.menu === 'storefront' && input.restaurants === 1 });
     res.status(201).json(result);
   });
 

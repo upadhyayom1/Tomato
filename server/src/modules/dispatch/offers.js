@@ -373,9 +373,9 @@ export async function dispatchOrderWithOffers({
   };
 }
 
-export async function listActiveOffersForRider(prisma, riderId) {
+export async function listActiveOffersForRider(prisma, riderId, includeExpiry = false) {
   const rows = await prisma.$queryRaw`
-    SELECT id AS offer_id, "orderId" AS order_id
+    SELECT id AS offer_id, "orderId" AS order_id, "expiresAt"
     FROM "Offer"
     WHERE "riderId" = ${riderId}::uuid
       AND status = 'PENDING'
@@ -386,6 +386,7 @@ export async function listActiveOffersForRider(prisma, riderId) {
     offers: rows.map(row => ({
       offer_id: row.offer_id,
       order_id: row.order_id,
+      ...(includeExpiry && { expires_at: row.expiresAt.toISOString() }),
     })),
   };
 }

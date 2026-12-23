@@ -45,7 +45,7 @@ export function validateEvalActorsInput(body) {
   return parsed.data;
 }
 
-export async function createEvalActors({ prisma, tokenService, input }) {
+export async function createEvalActors({ prisma, tokenService, input, storefront = false }) {
   const riderIds = Array.from({ length: input.riders }, () => randomUUID());
   const customerIds = Array.from({ length: input.customers }, () => randomUUID());
   const restaurantRecords = Array.from({ length: input.restaurants }, () => ({
@@ -60,8 +60,15 @@ export async function createEvalActors({ prisma, tokenService, input }) {
     ...customerIds.map(id => ({ id, role: ROLES.CUSTOMER })),
   ];
 
+  // Keep the standard evaluation fixture unchanged for external clients.
+  const menu = storefront ? [...DEFAULT_MENU_ITEMS,
+    { name: 'Margherita Pizza', price: 27900 },
+    { name: 'Aloo Tikki Burger', price: 14900 },
+    { name: 'Masala Dosa', price: 12900 },
+    { name: 'Paneer Butter Masala', price: 24900 },
+  ] : DEFAULT_MENU_ITEMS;
   const menuRows = restaurantRecords.flatMap(restaurant =>
-    DEFAULT_MENU_ITEMS.map(item => ({
+    menu.map(item => ({
       id: randomUUID(),
       restaurantId: restaurant.id,
       name: item.name,
