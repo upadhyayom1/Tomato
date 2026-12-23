@@ -2,7 +2,7 @@
 
 [Open Tomato](https://tomato-live-om.onrender.com/) · [OpenAPI](https://tomato-live-om.onrender.com/docs) · [Health](https://tomato-live-om.onrender.com/health) · [Readiness](https://tomato-live-om.onrender.com/ready)
 
-Use fictional data. This public evaluation environment writes to Neon and Upstash. Payments are simulated. The free Render instance runs the web app, Express and BullMQ together. An idle instance may need time to wake. Check that readiness returns 200 before timing a test. If you see the sample fleet tour, click **Exit sample tour**.
+Use fictional data. This public evaluation environment writes to Neon and Upstash. Payments are simulated. The free Render instance runs the web app, Express and BullMQ together. An idle instance may need time to wake. Check that readiness returns 200 before timing a test. If you see the sample fleet tour, click **Exit demo**.
 
 ## First delivery in one tab
 
@@ -10,17 +10,17 @@ Keep the tab foregrounded. The role switcher uses separate evaluation accounts i
 
 | Step | Action | What to verify |
 | --- | --- | --- |
-| 1 | As Customer, select Roll + Biryani. Try both quantity buttons and change the area. | One of each costs ₹375. Removing everything hides checkout. |
-| 2 | Place the order. Record its short ID. | New and Payment pending. The POST response contains a full UUID, PLACED and total 37500 for the combo. |
-| 3 | Open Restaurant before paying. Return to Customer and click Pay once. | Acceptance is blocked until payment. The test provider confirms payment. The order still needs kitchen acceptance. |
-| 4 | Open kitchen → Accept order → Mark ready. | Preparing, then Ready. A rider ping starts and the view switches to Rider. Dispatch runs asynchronously. |
-| 5 | Click Accept offer promptly, then Pick up order. | Assigned appears before pickup. The API keeps READY until PICKED_UP. Offers expire 30 seconds after creation. |
-| 6 | Wait 10–15 seconds. Switch to Customer. Expand the map, then press Escape. | GPS timestamp advances, bike moves and ETA updates. Minutes are rounded. The city drawing is illustrative. The browser generates five-second pings on a simulated 90-second trip. |
+| 1 | As Customer, add Paneer Roll and Veg Biryani, then open Cart. Try the quantity buttons and Adjust on map. Choose Leave payment pending. | One of each costs ₹375. Removing everything hides checkout. |
+| 2 | Place the order. Record its short ID. | Placed and Payment pending. The POST response contains a full UUID, PLACED and total 37500 for the combo. |
+| 3 | Open Restaurant before paying. Return to Customer → Orders → Pay test order. | Acceptance is blocked until payment. The test provider confirms payment. The order still needs kitchen acceptance. |
+| 4 | Restaurant → Accept Order → Preparing → Mark Ready. | Preparing, then Ready. A rider ping starts and you can switch to Rider using the top bar. Dispatch runs asynchronously. |
+| 5 | Click Accept Delivery promptly, then Confirm Pickup. | Assigned appears before pickup. The API keeps READY until PICKED_UP. Offers expire 30 seconds after creation. |
+| 6 | Wait 10–15 seconds. Switch to Customer → Live tracking. Expand the map, then press Escape. | GPS timestamp advances, bike moves and ETA updates. Minutes are rounded. The line between the pickup and drop-off is approximate. The browser generates five-second pings on a simulated 90-second trip. |
 | 7 | Open Order help and ask both questions. | Compare status, location or delay explanation with the order and admin evidence. The deployment uses the verified-data fallback without an LLM key. |
-| 8 | Switch to Rider → Mark delivered. Return to Customer and refresh. | Delivered persists, tracking ends, capacity is released. Select earlier orders under Session orders. |
-| 9 | Toggle light and dark modes and test a narrow phone window. | Dish choices scroll horizontally. Check navigation, cart, map, order actions and dialog close controls. |
+| 8 | Switch to Rider → Mark as Delivered → Confirm delivered. Return to Customer and refresh. | Delivered persists, tracking ends, capacity is released. Select earlier orders under Orders. |
+| 9 | Toggle light and dark modes and test a narrow phone window. | Dishes reflow into a narrow grid. Check navigation, cart, map, order actions and dialog close controls. |
 
-Try a second order and cancel as Customer before acceptance. Try a third, pay, accept and cancel as Restaurant. Both should stay Cancelled after refresh. A customer may cancel only PLACED, the restaurant may also cancel ACCEPTED and an admin may also cancel READY. Finish any picked-up trips before resetting. The help icon → End this test session clears browser accounts only. Tokens normally expire after one hour.
+Try a second order and cancel as Customer before acceptance. Try a third, pay, accept and cancel as Restaurant. Both should stay Cancelled after refresh. A customer may cancel only PLACED, the restaurant may also cancel ACCEPTED and an admin may also cancel READY. Finish any picked-up trips before resetting. Reset in the top bar clears browser accounts only. Tokens normally expire after one hour.
 
 ## Admin and dispatch history
 
@@ -31,7 +31,7 @@ cd server
 npm run admin:provision -- --ttl 1800
 ```
 
-1. Select Admin → Admin sign in. Paste only the token value. Confirm the latest 50 orders, then open the recorded ID.
+1. Select Admin → Admin sign in → Open console after entering your token. Use only the token value. Confirm the latest 50 orders, then open the recorded ID.
 2. Compare delay category, summary, decision times, search radius, surge state and added detour. An order cancelled before dispatch can have empty history.
 3. On a disposable order you own, test admin cancellation before pickup. Refresh to check the terminal status. Sign out. Reload should also require sign-in.
 4. Verify that a customer JWT cannot open the console. Never place an admin JWT in a URL, frontend config or Git.
@@ -98,7 +98,7 @@ curl -N -H "Authorization: Bearer $CUSTOMER_TOKEN" "$BASE/api/orders/$ORDER_ID/t
 | Scenario | How to check |
 | --- | --- |
 | Offline rider | Stop A's pings for over 60 seconds before making another order ready. Keep B online. A should be skipped even if closer. |
-| Capacity and batching | In one browser session accept a first offer without picking up. Create a second order to the same area, pay and repeat through acceptance. Check both IDs in Session orders and the second acceptance response. A compatible route can have two orders. A third cannot use the full rider. Finish both via their individual rows. |
+| Capacity and batching | In one browser session accept a first offer without picking up. Create a second order to the same area, pay and repeat through acceptance. Check both IDs in Orders and the second acceptance response. A compatible route can have two orders. A third cannot use the full rider. Finish both in the itinerary. |
 | Route compatibility | Use the API to vary pickup distance or drop-off direction. Pickup separation above 1500 m or added detour above 300 s should prevent pairing. Check Admin dispatch history. |
 | Surge | In an isolated area mark several orders ready with no online supply. Look for surge and radius expansion from 5 km toward 10 km in dispatch history. Bring a rider online and finish orders or cancel the fixtures as admin. |
 | Rate limits | Inspect X-RateLimit-Limit and X-RateLimit-Remaining. In an isolated test, exceed 60 location pings per minute for one test rider. Expect 429 RATE_LIMITED and Retry-After. Resume after reset. |
@@ -124,7 +124,7 @@ WHERE active + reserved > capacity
 
 ## Troubleshooting and deployment
 
-- **No offer** — Check Rider → Go online, selected order, payment, remaining capacity and Admin history. Other sessions near the same pickup can receive offers. A late acceptance cannot revive an expired offer.
+- **No offer** — Check Rider → Offline to go online, selected order, payment, remaining capacity and Admin history. Other sessions near the same pickup can receive offers. A late acceptance cannot revive an expired offer.
 - **Stale map** — Keep the tab visible, check five-second location requests, then refresh the selected order. After reloading, restart pings from Rider.
 - **401 or 403** — Check ownership, token expiry and selected role. Reset only after completing or cancelling outstanding trips.
 - **503 or slow first request** — Check /ready and Render logs for dependency errors. Record the time, request ID and status. Avoid sharing secrets or raw request headers.

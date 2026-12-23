@@ -21,7 +21,10 @@ npm run dev
 
 The default screen creates evaluation accounts and persists orders through Express.
 Switch roles in one tab to pay, prepare, accept and deliver. The admin console requires a private admin JWT.
-The city map is illustrative. Simulated rider pings travel through the real tracking stream.
+React and TypeScript render the storefront and role dashboards. Leaflet displays OpenStreetMap tiles.
+The line between stops is approximate. Simulated GPS travels through the real tracking stream.
+The UI requests the extended test menu via `/api/eval/actors?menu=storefront` and server deadlines via `/api/riders/:id/offers?expiry=true`. Both are opt-in.
+Set `VITE_API_BASE_URL=/api` and `VITE_DEMO_MODE=false` for a same-origin evaluation build. Live sessions are tab-scoped and admin credentials stay in memory.
 Open `/?preview` for the separate sample tour with browser-local orders.
 
 Vite proxies /api to http://localhost:3000 by default. Set TOMATO_API_URL to point it at the evaluation service.

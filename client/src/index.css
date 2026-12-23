@@ -1,0 +1,172 @@
+@import "tailwindcss";
+@import "leaflet/dist/leaflet.css";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-brand: #E53935;
+  --color-brand-hover: #D32F2F;
+  --color-brand-dark: #FF6259;
+  --color-success: #16834B;
+  --color-warning: #B7791F;
+}
+
+:root {
+  --bg: #FAFAFA;
+  --sidebar: #FFFFFF;
+  --surface: #FFFFFF;
+  --surface-elevated: #F4F4F5;
+  --text-primary: #171717;
+  --text-secondary: #737373;
+  --border-color: #EAEAEA;
+  --accent: #E53935;
+  --accent-hover: #D32F2F;
+  --accent-soft: rgba(229, 57, 53, 0.08);
+  --success: #16834B;
+  --success-soft: rgba(22, 131, 75, 0.1);
+  --warning: #B7791F;
+  --warning-soft: rgba(183, 121, 31, 0.1);
+}
+
+.dark {
+  --bg: #171717;
+  --sidebar: #121212;
+  --surface: #212121;
+  --surface-elevated: #2A2A2A;
+  --text-primary: #F5F5F5;
+  --text-secondary: #A3A3A3;
+  --border-color: #353535;
+  --accent: #FF6259;
+  --accent-hover: #F25249;
+  --accent-soft: rgba(255, 98, 89, 0.14);
+  --success: #34B774;
+  --success-soft: rgba(52, 183, 116, 0.14);
+  --warning: #E0A63E;
+  --warning-soft: rgba(224, 166, 62, 0.14);
+}
+
+html,
+body,
+#root {
+  min-height: 100%;
+  background-color: var(--bg);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overflow-x: clip;
+}
+
+.dark body {
+  letter-spacing: 0.005em;
+}
+
+h1,
+h2,
+h3,
+h4,
+.font-display {
+  font-family: var(--font-display);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Smooth reduced motion respect */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Subtle custom scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border-color);
+  border-radius: 9999px;
+}
+
+/* Leaflet map refinements to align with light/dark minimalist design system */
+.leaflet-container {
+  font-family: var(--font-sans) !important;
+  background: #EFECE6;
+  z-index: 1;
+}
+
+.dark .leaflet-container {
+  background: #1C1C1E;
+}
+
+.leaflet-tile-pane {
+  filter: saturate(0.55) contrast(0.95) brightness(1.03);
+  transition: filter 200ms ease;
+}
+
+.dark .leaflet-tile-pane {
+  filter: invert(0.92) hue-rotate(180deg) saturate(0.45) brightness(0.9) contrast(0.95);
+}
+
+.leaflet-div-icon {
+  background: transparent !important;
+  border: none !important;
+}
+
+.leaflet-control-attribution {
+  font-size: 10px !important;
+  padding: 2px 6px !important;
+  background: rgba(255, 255, 255, 0.78) !important;
+  color: #525252 !important;
+  border-radius: 6px 0 0 0;
+}
+
+.dark .leaflet-control-attribution {
+  background: rgba(23, 23, 23, 0.82) !important;
+  color: #A3A3A3 !important;
+}
+
+.leaflet-control-attribution a {
+  color: inherit !important;
+  text-decoration: underline;
+}
+
+.tomato-popup .leaflet-popup-content-wrapper {
+  background: var(--surface);
+  color: var(--text-primary);
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.08);
+  padding: 0;
+}
+
+.tomato-popup .leaflet-popup-content {
+  margin: 0;
+  font-family: var(--font-sans);
+}
+
+.tomato-popup .leaflet-popup-tip {
+  background: var(--surface);
+  border-right: 1px solid var(--border-color);
+  border-bottom: 1px solid var(--border-color);
+}
+body.saving {cursor:progress}
+body.saving #root {pointer-events:none}
+body.saving:after{content:"Saving…";position:fixed;z-index:5000;bottom:3rem;left:50%;transform:translateX(-50%);padding:.6rem 1rem;border-radius:10px;background:#212121;color:white;font-size:14px}
+.leaflet-marker-icon {transition:transform .55s linear}
+@media(prefers-reduced-motion:reduce){.leaflet-marker-icon{transition:none}}
