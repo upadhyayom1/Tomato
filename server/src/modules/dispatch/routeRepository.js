@@ -1,38 +1,20 @@
 export async function loadActiveOrdersForRider(tx, riderId, { excludeOrderId } = {}) {
-  const rows = await tx.assignment.findMany({
-    where: {
-      riderId,
-      releasedAt: null,
-      ...(excludeOrderId ? { orderId: { not: excludeOrderId } } : {}),
-    },
-    select: {
-      orderId: true,
-      offer: {
-        select: {
-          order: {
-            select: {
-              id: true,
-              status: true,
-              dropLat: true,
-              dropLng: true,
-              restaurant: { select: { lat: true, lng: true } },
-            },
-          },
-        },
-      },
-    },
-  });
-
-  return rows.map(row => {
-    const order = row.offer.order;
-    return {
-      id: order.id,
-      status: order.status,
-      pickedUp: order.status === 'PICKED_UP',
-      pickup: { lat: order.restaurant.lat, lng: order.restaurant.lng },
-      dropoff: { lat: order.dropLat, lng: order.dropLng },
-    };
-  });
+  // One join instead of loading the assignment, offer, order and kitchen separately.
+  const rows = await tx.$queryRaw`
+    SELECT o.id, o.status, o."dropLat", o."dropLng", r.lat, r.lng
+    FROM "Assignment" a
+    JOIN "Order" o ON o.id = a."orderId"
+    JOIN "Restaurant" r ON r.id = o."restaurantId"
+    WHERE a."riderId" = ${riderId}::uuid AND a."releasedAt" IS NULL
+      AND o.id IS DISTINCT FROM ${excludeOrderId ?? null}::uuid
+  `;
+  return rows.map(order => ({
+    id: order.id,
+    status: order.status,
+    pickedUp: order.status === 'PICKED_UP',
+    pickup: { lat: order.lat, lng: order.lng },
+    dropoff: { lat: order.dropLat, lng: order.dropLng },
+  }));
 }
 
 export async function replaceRiderPendingRouteStops(tx, { riderId, stops }) {

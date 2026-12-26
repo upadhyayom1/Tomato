@@ -1,5 +1,12 @@
 // Explicit allowlist of known runtime error codes so raw messages never enter logs.
 const KNOWN_ERROR_CODES = new Map([
+  ['P2024', 'DATABASE_POOL_TIMEOUT'],
+  ['P2028', 'DATABASE_TRANSACTION_ERROR'],
+  ['P2034', 'DATABASE_WRITE_CONFLICT'],
+  ['P1001', 'DATABASE_UNAVAILABLE'],
+  ['P1017', 'DATABASE_CONNECTION_CLOSED'],
+  ['P2010', 'DATABASE_QUERY_FAILED'],
+  ['P2002', 'DATABASE_UNIQUE_CONFLICT'],
   ['ECONNREFUSED', 'CONNECTION_REFUSED'],
   ['ECONNRESET', 'CONNECTION_RESET'],
   ['ETIMEDOUT', 'CONNECTION_TIMEOUT'],
@@ -53,6 +60,7 @@ function write(
     requestId,
     status,
     method,
+    route,
     port,
     dependency,
     role,
@@ -67,6 +75,8 @@ function write(
     surgeActive,
     waitingOrders,
     availableSlots,
+    waitingClients,
+    connections,
     limit,
   } = {},
 ) {
@@ -78,6 +88,7 @@ function write(
     request_id: requestId,
     status,
     method,
+    route,
     port,
     dependency,
     role,
@@ -92,6 +103,8 @@ function write(
     surge_active: surgeActive,
     waiting_orders: waitingOrders,
     available_slots: availableSlots,
+    waiting_clients: waitingClients,
+    connections,
     limit,
   });
   if (level === 'info') console.log(line);

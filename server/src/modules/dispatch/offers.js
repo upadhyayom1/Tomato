@@ -73,19 +73,17 @@ export async function reserveRiderAndCreateOffer({
         return { created: false, retryNextCandidate: true, reason: 'RIDER_NOT_FOUND' };
       }
 
-      const activeAssignment = await tx.assignment.findFirst({
-        where: { orderId, releasedAt: null },
-        select: { offerId: true },
-      });
-      if (activeAssignment) {
+      const [blocked] = await tx.$queryRaw`
+        SELECT EXISTS (
+          SELECT 1 FROM "Assignment" WHERE "orderId" = ${orderId}::uuid AND "releasedAt" IS NULL
+        ) AS assigned, EXISTS (
+          SELECT 1 FROM "Offer" WHERE "orderId" = ${orderId}::uuid AND status = 'PENDING'
+        ) AS pending
+      `;
+      if (blocked.assigned) {
         return { created: false, terminal: true, reason: 'ALREADY_ASSIGNED' };
       }
-
-      const existingPending = await tx.offer.findFirst({
-        where: { orderId, status: 'PENDING' },
-        select: { id: true },
-      });
-      if (existingPending) {
+      if (blocked.pending) {
         return { created: false, terminal: true, reason: 'OFFER_PENDING' };
       }
 
@@ -373,15 +371,7 @@ export async function dispatchOrderWithOffers({
   };
 }
 
-export async function listActiveOffersForRider(prisma, riderId, includeExpiry = false) {
-  const rows = await prisma.$queryRaw`
-    SELECT id AS offer_id, "orderId" AS order_id, "expiresAt"
-    FROM "Offer"
-    WHERE "riderId" = ${riderId}::uuid
-      AND status = 'PENDING'
-      AND "expiresAt" > clock_timestamp()
-    ORDER BY "expiresAt" ASC, id ASC
-  `;
+function presentOffers(rows, includeExpiry) {
   return {
     offers: rows.map(row => ({
       offer_id: row.offer_id,
@@ -389,6 +379,45 @@ export async function listActiveOffersForRider(prisma, riderId, includeExpiry = 
       ...(includeExpiry && { expires_at: row.expiresAt.toISOString() }),
     })),
   };
+}
+
+async function readPendingOffers(prisma, ids) {
+  return prisma.$queryRaw`
+    SELECT "riderId", id AS offer_id, "orderId" AS order_id, "expiresAt"
+    FROM "Offer"
+    WHERE "riderId" = ANY(${ids}::uuid[])
+      AND status = 'PENDING' AND "expiresAt" > clock_timestamp()
+    ORDER BY "expiresAt" ASC, id ASC
+  `;
+}
+
+export async function listActiveOffersForRider(prisma, riderId, includeExpiry = false) {
+  return presentOffers(await readPendingOffers(prisma, [riderId]), includeExpiry);
+}
+
+// Combine nearby polls into a single fresh read. No results are cached.
+// Each caller has already authenticated and is scoped to its own rider ID.
+export function createOfferInbox(prisma) {
+  let pending = [];
+  let timer;
+  async function flush() {
+    clearTimeout(timer);
+    const batch = pending;
+    pending = [];
+    try {
+      const byRider = new Map(batch.map(req => [req.id, []]));
+      const rows = await readPendingOffers(prisma, [...byRider.keys()]);
+      for (const row of rows) byRider.get(row.riderId).push(row);
+      for (const req of batch) req.resolve(presentOffers(byRider.get(req.id), req.expiry));
+    } catch (error) {
+      for (const req of batch) req.reject(error);
+    }
+  }
+  return (riderId, expiry) => new Promise((resolve, reject) => {
+    pending.push({ id: riderId.toLowerCase(), expiry, resolve, reject });
+    if (pending.length === 1) timer = setTimeout(flush, 30);
+    if (pending.length === 128) void flush();
+  });
 }
 
 function isActiveAssignmentConflict(err) {
@@ -492,9 +521,9 @@ export async function acceptOffer({ prisma, riderId, offerId, redis = null, city
       }
 
       // Recheck two-order route compatibility under lock before committing assignment.
-      const existingOrders = await loadActiveOrdersForRider(tx, offer.riderId, {
-        excludeOrderId: order.id,
-      });
+      const existingOrders = rider.active > 0
+        ? await loadActiveOrdersForRider(tx, offer.riderId, { excludeOrderId: order.id })
+        : [];
       const routePlan = planBatchRoute({
         riderCapacity: rider.capacity,
         riderLocation,

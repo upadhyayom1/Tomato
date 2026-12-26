@@ -16,6 +16,7 @@ function shouldSetUtcStartupOption(connectionString) {
 export function createDatabase({
   connectionString,
   poolMax = 5,
+  role,
   connectionTimeoutMillis = 10000,
   idleTimeoutMillis = 30000,
   pingTimeoutMillis = 8000,
@@ -33,6 +34,19 @@ export function createDatabase({
   const pool = new pg.Pool(poolConfig);
 
   let closed = false;
+
+  // Log sustained pressure without writing one log per query.
+  const monitor = setInterval(() => {
+    if (pool.waitingCount > 0) {
+      log.warn('database.pool_wait', {
+        role,
+        waitingClients: pool.waitingCount,
+        connections: pool.totalCount,
+        limit: poolMax,
+      });
+    }
+  }, 5000);
+  monitor.unref();
 
   pool.on('error', err => {
     if (closed) return;
@@ -55,6 +69,7 @@ export function createDatabase({
     async close() {
       if (closed) return;
       closed = true;
+      clearInterval(monitor);
       await prisma.$disconnect();
       await pool.end();
     },

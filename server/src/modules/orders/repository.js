@@ -31,56 +31,29 @@ export async function createOrderRecords(
   tx,
   { customerId, restaurantId, dropLat, dropLng, total, items, idempotencyKey, fingerprint, buildResponse },
 ) {
-  const order = await tx.order.create({
-    data: {
-      customerId,
-      restaurantId,
-      dropLat,
-      dropLng,
-      total,
-      status: 'PLACED',
-    },
-    select: {
-      id: true,
-      customerId: true,
-      restaurantId: true,
-      dropLat: true,
-      dropLng: true,
-      total: true,
-      status: true,
-      createdAt: true,
-    },
-  });
-
-  await tx.orderItem.createMany({
-    data: items.map(item => ({
-      orderId: order.id,
-      menuItemId: item.menuItemId,
-      unitPrice: item.unitPrice,
-      quantity: item.quantity,
-    })),
-  });
-
-  await tx.statusChange.create({
-    data: {
-      orderId: order.id,
-      status: 'PLACED',
-    },
-  });
-
-  const payment = await tx.payment.create({
-    data: {
-      orderId: order.id,
-      status: 'PENDING',
-    },
-    select: { status: true },
-  });
-
-  const created = {
-    ...order,
-    items,
-    paymentStatus: payment.status,
-  };
+  // Insert the order and its dependent records in one round trip. The
+  // idempotency record below remains in this same transaction.
+  const [order] = await tx.$queryRaw`
+    WITH placed AS (
+      INSERT INTO "Order" (id, "customerId", "restaurantId", "dropLat", "dropLng", total)
+      VALUES (gen_random_uuid(), ${customerId}::uuid, ${restaurantId}::uuid,
+              ${dropLat}, ${dropLng}, ${total}::int)
+      RETURNING *
+    ), lines AS (
+      INSERT INTO "OrderItem" ("orderId", "menuItemId", "unitPrice", quantity)
+      SELECT p.id, item."menuItemId", item."unitPrice", item.quantity
+      FROM placed p CROSS JOIN jsonb_to_recordset(${JSON.stringify(items)}::jsonb)
+        AS item("menuItemId" uuid, "unitPrice" int, quantity int)
+    ), history AS (
+      INSERT INTO "StatusChange" (id, "orderId", status)
+      SELECT gen_random_uuid(), id, status FROM placed
+    ), bill AS (
+      INSERT INTO "Payment" ("orderId") SELECT id FROM placed
+      RETURNING status
+    )
+    SELECT p.*, bill.status AS "paymentStatus" FROM placed p CROSS JOIN bill
+  `;
+  const created = { ...order, items };
 
   if (idempotencyKey && fingerprint && buildResponse) {
     const response = buildResponse(created);
@@ -247,39 +220,36 @@ export async function cancelPendingOfferAndReleaseSlot(tx, { offerId, riderId })
 }
 
 export async function applyOrderStatusTransition(tx, { orderId, previousStatus, nextStatus }) {
-  const updated = await tx.order.update({
-    where: { id: orderId },
-    data: { status: nextStatus },
-    select: { id: true, status: true, total: true },
-  });
-
-  const history = await tx.statusChange.create({
-    data: { orderId, status: nextStatus },
-    select: { createdAt: true },
-  });
-
+  // Order is already locked and authorized. Derive history and the
+  // outbox payload from the updated row, using the same timestamp for both.
   const eventType = nextStatus === 'READY' ? 'ORDER_READY' : 'ORDER_STATUS_CHANGED';
-  const outboxEvent = await tx.outboxEvent.create({
-    data: {
-      orderId,
-      type: eventType,
-      payload: {
-        order_id: orderId,
-        previous_status: previousStatus,
-        status: nextStatus,
-        occurred_at: history.createdAt.toISOString(),
-      },
-    },
-    select: { id: true, type: true },
-  });
-
+  const [result] = await tx.$queryRaw`
+    WITH changed AS (
+      UPDATE "Order" SET status = ${nextStatus}::"OrderStatus"
+      WHERE id = ${orderId}::uuid
+      RETURNING id, status, total
+    ), history AS (
+      INSERT INTO "StatusChange" (id, "orderId", status, "createdAt")
+      SELECT gen_random_uuid(), id, status, clock_timestamp() FROM changed
+      RETURNING "orderId", status, "createdAt"
+    ), event AS (
+      INSERT INTO "OutboxEvent" (id, "orderId", type, payload)
+      SELECT gen_random_uuid(), "orderId", ${eventType}, jsonb_build_object(
+        'order_id', "orderId", 'previous_status', ${previousStatus}::text,
+        'status', status, 'occurred_at', "createdAt"
+      ) FROM history
+      RETURNING id
+    )
+    SELECT c.id, c.status, c.total, h."createdAt", event.id AS "outboxId"
+    FROM changed c CROSS JOIN history h CROSS JOIN event
+  `;
   return {
-    id: updated.id,
-    status: updated.status,
+    id: result.id,
+    status: result.status,
     previous_status: previousStatus,
-    total: updated.total,
-    updated_at: history.createdAt.toISOString(),
-    outbox_event_id: outboxEvent.id,
-    outbox_event_type: outboxEvent.type,
+    total: result.total,
+    updated_at: result.createdAt.toISOString(),
+    outbox_event_id: result.outboxId,
+    outbox_event_type: eventType,
   };
 }

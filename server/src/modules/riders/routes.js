@@ -4,7 +4,7 @@ import { AppError } from '../../errors/appError.js';
 import { createRateLimitMiddleware } from '../../middleware/rateLimit.js';
 import { createAuthenticate, requireSelfParam } from '../auth/middleware.js';
 import { ROLES } from '../auth/roles.js';
-import { acceptOffer, listActiveOffersForRider } from '../dispatch/offers.js';
+import { acceptOffer, createOfferInbox } from '../dispatch/offers.js';
 import { publishOrderUpdate } from '../tracking/hub.js';
 import { recordRiderLocation } from './service.js';
 import { validateRiderLocationInput } from './validation.js';
@@ -39,13 +39,14 @@ export function createRidersRouter({ redis, prisma, tokenService, city, rateLimi
   }
 
   if (prisma) {
+    const inbox = createOfferInbox(prisma);
     router.get(
       '/:id/offers',
       authenticate,
       limitOffers,
       requireSelfParam('id', [ROLES.RIDER]),
       async (req, res) => {
-        const result = await listActiveOffersForRider(prisma, req.actor.id, req.query.expiry === 'true');
+        const result = await inbox(req.actor.id, req.query.expiry === 'true');
         res.status(200).json(result);
       },
     );

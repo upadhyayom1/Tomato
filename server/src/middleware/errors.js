@@ -1,5 +1,5 @@
 import { AppError } from '../errors/appError.js';
-import { log } from '../logger.js';
+import { log, classifyErrorCode } from '../logger.js';
 
 function sendError(res, status, code, message) {
   log.requestError(res, status, code);
@@ -31,6 +31,14 @@ export function handleError(err, req, res, next) {
     case 'encoding.unsupported':
       return sendError(res, 415, 'UNSUPPORTED_ENCODING', 'Unsupported body encoding');
     default:
+      // Preserve the public error envelope. Log only allowlisted causes and
+      // the Express route template, never the request URL, body or exception.
+      log.error('http.unexpected_error', {
+        code: classifyErrorCode(err),
+        requestId: res.locals.requestId,
+        method: req.method,
+        route: req.route?.path,
+      });
       return sendError(res, 500, 'INTERNAL_ERROR', 'Internal server error');
   }
 }

@@ -6,15 +6,18 @@ export async function expireSingleOffer(
   offerId,
   { redispatch = true, round, excludedRiderIds } = {},
 ) {
-  return prisma.$transaction(async tx => {
-    const candidate = await tx.offer.findUnique({
-      where: { id: offerId },
-      select: { id: true, orderId: true, riderId: true },
-    });
-    if (!candidate) {
-      return { expired: false, reason: 'OFFER_NOT_FOUND' };
-    }
+  // Most expiry jobs are for already accepted offers. Terminal states
+  // never return to PENDING. Still recheck pending offers under all locks.
+  const candidate = await prisma.offer.findUnique({
+    where: { id: offerId },
+    select: { orderId: true, riderId: true, status: true },
+  });
+  if (!candidate) return { expired: false, reason: 'OFFER_NOT_FOUND' };
+  if (candidate.status !== 'PENDING') {
+    return { expired: false, reason: 'OFFER_NOT_PENDING', status: candidate.status };
+  }
 
+  return prisma.$transaction(async tx => {
     // Global lock order: Order -> Rider -> Offer.
     const orderRows = await tx.$queryRaw`
       SELECT id, status

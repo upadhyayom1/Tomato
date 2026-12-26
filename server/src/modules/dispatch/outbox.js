@@ -13,7 +13,8 @@ export async function claimDueOutboxEvents(
     leaseSeconds = 30,
   } = {},
 ) {
-  return prisma.$transaction(async tx => tx.$queryRaw`
+  // A single statement already holds row locks until the lease update commits.
+  return prisma.$queryRaw`
     WITH candidates AS (
       SELECT id
       FROM "OutboxEvent"
@@ -36,7 +37,7 @@ export async function claimDueOutboxEvents(
       e.payload,
       e."availableAt",
       e."leaseUntil"::text AS "leaseUntilText"
-  `);
+  `;
 }
 
 export async function markOutboxEventPublished(prisma, { id, leaseUntilText }) {
@@ -83,7 +84,7 @@ export async function relayDueOutboxEvents({
   let skipped = 0;
 
   // Publish strictly outside the database transaction so row locks never span Redis I/O.
-  for (const event of claimed) {
+  async function publish(event) {
     try {
       await publishFn(queue, event);
       const marked = await markOutboxEventPublished(prisma, {
@@ -106,6 +107,12 @@ export async function relayDueOutboxEvents({
         code: classifyErrorCode(err, 'QUEUE_ERROR'),
       });
     }
+  }
+
+  // A slow publication should not delay all the other orders in a batch.
+  // Keep concurrency bounded and preserve individual leases and retries.
+  for (let i = 0; i < claimed.length; i += 4) {
+    await Promise.all(claimed.slice(i, i + 4).map(publish));
   }
 
   return {

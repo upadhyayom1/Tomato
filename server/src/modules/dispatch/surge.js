@@ -168,16 +168,12 @@ export async function countAvailableSlotsInArea({
 
   if (online.length === 0) return 0;
 
-  const riders = await prisma.rider.findMany({
-    where: { id: { in: online.map(c => c.riderId) } },
-    select: { capacity: true, reserved: true, active: true },
-  });
-
-  let slots = 0;
-  for (const rider of riders) {
-    slots += Math.max(0, rider.capacity - (rider.reserved + rider.active));
-  }
-  return slots;
+  const ids = online.map(candidate => candidate.riderId);
+  const [supply] = await prisma.$queryRaw`
+    SELECT COALESCE(SUM(GREATEST(0, capacity - reserved - active)), 0)::int AS slots
+    FROM "Rider" WHERE id = ANY(${ids}::uuid[])
+  `;
+  return supply.slots;
 }
 
 function parsePreviousState(raw) {

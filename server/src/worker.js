@@ -30,6 +30,7 @@ async function start() {
   const database = createDatabase({
     connectionString: config.DATABASE_URL,
     poolMax: config.DB_POOL_MAX,
+    role: 'worker',
   });
   const redis = createApiRedisClient(config.REDIS_URL);
   const queueConnection = createQueueClient(config.REDIS_URL);
