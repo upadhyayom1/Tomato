@@ -38,7 +38,14 @@ export function createGroqClient(apiKey, model = 'openai/gpt-oss-20b') {
       }
       const data = await response.json();
       const { intent, sections } = replySchema.parse(JSON.parse(data.choices[0].message.content));
-      return { intent, sentences: sections.map(key => sentences[key]).filter(Boolean) };
+      // Groq chooses intent and ordering. Always include the verified facts
+      // needed for that intent, even if the model chose a shorter response.
+      const keys = new Set(sections);
+      keys.add('status');
+      if (sentences.timing) keys.add('timing');
+      if (intent === 'delay') keys.add('evidence');
+      else keys.delete('evidence');
+      return { intent, sentences: [...keys].map(key => sentences[key]).filter(Boolean) };
     },
   };
 }
