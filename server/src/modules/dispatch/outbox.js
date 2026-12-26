@@ -134,9 +134,14 @@ export function startOutboxRelay({
 }) {
   let running = false;
   let consecutiveFailures = 0;
+  let busyUntil = 0;
+  let nextIdleCheck = 0;
 
   const timer = setInterval(async () => {
-    if (running) return;
+    // Check more often during a burst without raising the idle query rate.
+    const now = Date.now();
+    if (running || (now >= busyUntil && now < nextIdleCheck)) return;
+    nextIdleCheck = now + intervalMs;
     running = true;
     try {
       const backoffSeconds = Math.min(
@@ -150,6 +155,7 @@ export function startOutboxRelay({
         leaseSeconds,
         failureBackoffSeconds: backoffSeconds,
       });
+      if (result.claimed > 0) busyUntil = Date.now() + 3000;
       if (result.failed > 0 && result.published === 0) {
         consecutiveFailures += 1;
       } else if (result.published > 0) {
@@ -165,7 +171,7 @@ export function startOutboxRelay({
     } finally {
       running = false;
     }
-  }, intervalMs);
+  }, Math.min(250, intervalMs));
 
   timer.unref?.();
 

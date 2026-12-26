@@ -244,7 +244,7 @@ export async function findEligibleRidersForOrder({
     return { outcome: 'skipped', reason: 'RESTAURANT_NOT_FOUND' };
   }
 
-  const surgeDecision = await evaluateSurgeForPickup({
+  const surgeOptions = {
     prisma,
     redis,
     city,
@@ -261,22 +261,30 @@ export async function findEligibleRidersForOrder({
     maxAgeMs,
     nowMs,
     enabled: Boolean(surge?.enabled),
-  });
-  const effectiveRadiusMeters = surgeDecision.enabled ? surgeDecision.radiusMeters : radiusMeters;
-
-  const { candidates, stats } = await selectEligibleRiders({
+  };
+  const search = radius => selectEligibleRiders({
     prisma,
     redis,
     city,
     pickupLat: restaurant.lat,
     pickupLng: restaurant.lng,
-    radiusMeters: effectiveRadiusMeters,
+    radiusMeters: radius,
     pageSize,
     maxScanCandidates,
     maxAgeMs,
     excludedRiderIds,
     nowMs,
   });
+
+  // The common case uses the base radius. Overlap that read with surge
+  // evaluation. Only use expanded results after the surge decision is known.
+  const [surgeDecision, nearby] = await Promise.all([
+    evaluateSurgeForPickup(surgeOptions),
+    search(radiusMeters),
+  ]);
+  const { candidates, stats } = surgeDecision.enabled && surgeDecision.radiusMeters !== radiusMeters
+    ? await search(surgeDecision.radiusMeters)
+    : nearby;
 
   if (candidates.length === 0) {
     const retry = await scheduleDispatchRetryOutbox(prisma, {

@@ -90,6 +90,19 @@ export async function cleanupStaleRiders(
   return Number(removed);
 }
 
+// Return positions and freshness in the same Redis snapshot. One ZMSCORE
+// covers the entire bounded page, including when the nearest rider is stale.
+const NEARBY_LUA = `
+local hits = redis.call('GEOSEARCH', KEYS[1], 'FROMLONLAT', ARGV[1], ARGV[2],
+  'BYRADIUS', ARGV[3], 'm', 'ASC', 'COUNT', ARGV[4], 'WITHDIST', 'WITHCOORD')
+if #hits == 0 then return { {}, {}, 0 } end
+local ids = {}
+for i, hit in ipairs(hits) do ids[i] = hit[1] end
+local seen = redis.call('ZMSCORE', KEYS[2], unpack(ids))
+local t = redis.call('TIME')
+return { hits, seen, tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000) }
+`;
+
 export async function findGeoCandidatesWithFreshness(
   redis,
   {
@@ -102,35 +115,16 @@ export async function findGeoCandidatesWithFreshness(
     nowMs,
   },
 ) {
-  const geoResults = await redis.geosearch(
-    riderGeoKey(city),
-    'FROMLONLAT',
-    String(lng),
-    String(lat),
-    'BYRADIUS',
-    String(radiusMeters),
-    'm',
-    'ASC',
-    'WITHDIST',
-    'COUNT',
-    String(count),
+  const [geoResults, scores, serverTime] = await redis.eval(
+    NEARBY_LUA, 2, riderGeoKey(city), riderSeenKey(city),
+    String(lng), String(lat), String(radiusMeters), String(count),
   );
-
-  if (!Array.isArray(geoResults) || geoResults.length === 0) {
-    return { rawCount: 0, staleCount: 0, online: [] };
-  }
-
-  const riderIds = geoResults.map(entry => entry[0]);
-  const [scores, referenceNowMs] = await Promise.all([
-    redis.zmscore(riderSeenKey(city), ...riderIds),
-    nowMs !== undefined ? Promise.resolve(nowMs) : getServerTimeMs(redis),
-  ]);
-
+  const referenceNowMs = nowMs ?? Number(serverTime);
   const online = [];
   let staleCount = 0;
 
   for (let i = 0; i < geoResults.length; i += 1) {
-    const [riderId, rawDistance] = geoResults[i];
+    const [riderId, rawDistance, position] = geoResults[i];
     const rawScore = scores[i];
     if (rawScore === null || rawScore === undefined) {
       staleCount += 1;
@@ -147,6 +141,8 @@ export async function findGeoCandidatesWithFreshness(
     online.push({
       riderId,
       distanceMeters: Number(rawDistance),
+      lng: Number(position[0]),
+      lat: Number(position[1]),
       observedAtMs,
       ageMs: Math.max(0, referenceNowMs - observedAtMs),
     });

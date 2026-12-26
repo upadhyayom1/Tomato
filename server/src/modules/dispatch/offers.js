@@ -262,7 +262,7 @@ export async function dispatchOrderWithOffers({
         prisma,
         orderId,
         riderId: candidate.riderId,
-        riderLocation: await getRiderLocation(redis, { city, riderId: candidate.riderId }).catch(() => null),
+        riderLocation: { lat: candidate.lat, lng: candidate.lng },
         batching,
         offerTtlSeconds,
         round,
