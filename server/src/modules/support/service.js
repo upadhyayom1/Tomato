@@ -1,3 +1,4 @@
+import { classifyQuestion } from './intent.js';
 import { z } from 'zod';
 import { AppError } from '../../errors/appError.js';
 import { classifyErrorCode, log } from '../../logger.js';
@@ -22,31 +23,19 @@ export function validateSupportAskInput(body) {
   return { orderId: parsed.data.order_id, question: parsed.data.question };
 }
 
-function buildVerifiedFallbackAnswer({ orderState, eta, dispatchHistory, delayEvidence }) {
-  const parts = [];
-  const assignedText = orderState.assigned ? 'a rider is assigned' : 'no rider is currently assigned';
-  parts.push(`Order status is ${orderState.status} (${assignedText}).`);
-
-  if (eta.available && eta.eta_seconds === 0 && orderState.status === 'DELIVERED') {
-    parts.push('The order has been delivered (ETA 0 seconds).');
-  } else if (eta.available && typeof eta.eta_seconds === 'number') {
-    parts.push(`Current estimated arrival is ${eta.eta_seconds} seconds based on a fresh rider location.`);
-  } else {
-    parts.push(`ETA is currently unavailable (${eta.reason}).`);
+function renderAnswer(intent, order, eta, delay) {
+  if (order.status === 'DELIVERED' || order.status === 'CANCELLED') {
+    const status = 'Order status is ' + order.status + '.';
+    return intent === 'delay' ? status + ' ' + delay.summary : status;
   }
-
-  if (dispatchHistory) {
-    const expired = dispatchHistory.offer_counts.expired;
-    if (expired > 0) {
-      parts.push(`${expired} rider offer${expired === 1 ? '' : 's'} expired during dispatch.`);
-    }
-    if (dispatchHistory.shortage_retry_count > 0) {
-      parts.push(`Dispatch recorded ${dispatchHistory.shortage_retry_count} search attempt${dispatchHistory.shortage_retry_count === 1 ? '' : 's'} with no eligible riders.`);
-    }
-  }
-
-  parts.push(delayEvidence.summary);
-  return parts.join(' ');
+  const assignment = order.assigned ? 'a rider is assigned' : 'no rider is currently assigned';
+  const status = 'Order status is ' + order.status + ' (' + assignment + ').';
+  const arrival = eta.available
+    ? 'Estimated arrival in ' + Math.ceil(eta.eta_seconds / 60) + ' minutes based on the latest rider ping.'
+    : 'ETA is currently unavailable (' + eta.reason + ').';
+  if (intent === 'delay') return delay.summary + ' ' + arrival;
+  if (intent === 'eta') return arrival + ' ' + status;
+  return status + ' ' + arrival;
 }
 
 export async function answerSupportQuestion({
@@ -101,23 +90,19 @@ export async function answerSupportQuestion({
     decision_summary: dispatchHistory.decision_summary,
   };
 
-  let answer = buildVerifiedFallbackAnswer({ orderState, eta, dispatchHistory, delayEvidence });
-  let source = 'fallback';
+  let intent = classifyQuestion(question);
+  let source = 'local_classifier';
 
+  // Providers may select a supported intent. Never echo model-generated claims.
   if (llmClient && typeof llmClient.generate === 'function') {
     try {
-      const modelResponse = await llmClient.generate({
-        question,
-        tools: support.tools,
-        facts: verifiedFacts,
-        delayEvidence,
-      });
-      if (typeof modelResponse === 'string' && modelResponse.trim().length > 0) {
-        // Always pair model prose with authoritative server-verified facts so claims stay grounded.
-        answer = `${modelResponse.trim()} [Verified: status=${verifiedFacts.status}, assigned=${verifiedFacts.assigned}, eta_seconds=${verifiedFacts.eta_seconds ?? 'unavailable'}, delay=${delayEvidence.category}]`;
+      const prediction = await llmClient.generate({ question, tools: support.tools, facts: verifiedFacts, delayEvidence });
+      if (['status', 'delay', 'eta'].includes(prediction)) {
+        intent = prediction;
         source = 'model';
       }
     } catch (err) {
+      source = 'fallback';
       log.warn('support.llm_fallback', {
         role: 'support',
         code: classifyErrorCode(err, 'LLM_UNAVAILABLE'),
@@ -128,7 +113,8 @@ export async function answerSupportQuestion({
   return {
     order_id: orderId,
     source,
-    answer,
+    intent,
+    answer: renderAnswer(intent, orderState, eta, delayEvidence),
     facts: verifiedFacts,
     delay_evidence: {
       category: delayEvidence.category,

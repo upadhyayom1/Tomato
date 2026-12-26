@@ -151,7 +151,7 @@ curl -N -H "Authorization: Bearer $CUSTOMER_JWT" \
 
 ## Grounded support and delay classification
 
-- `POST /api/support/ask` (owning customer JWT): binds three zero-arg read-only tools (`getOrderState`, `getDispatchHistory`, `getEta`) to the verified `(actor, order_id)` scope so neither prompts nor models can cross customers, mutate state, or invent ETAs. Falls back to verified facts whenever an LLM provider is unconfigured or fails (`source: "fallback"`). Candidate rider IDs are never exposed to customers.
+- `POST /api/support/ask` (owning customer JWT): binds three zero-arg read-only tools (`getOrderState`, `getDispatchHistory`, `getEta`) to the verified `(actor, order_id)` scope so neither prompts nor models can cross customers, mutate state, or invent ETAs. A local nearest-neighbour text classifier selects status, delay or ETA from example questions. Only the tool results supply answer facts. An optional model can return one of those three intents. Candidate rider IDs are never exposed to customers.
 - `GET /api/admin/orders/:id/delay-evidence` (admin JWT): returns deterministic delay classifications (`RESTAURANT_DELAY`, `RIDER_SHORTAGE`, `OFFER_TIMEOUT`, `RIDER_OFFLINE`, `PICKUP_DELAY`, `DELIVERY_DELAY`, or `UNKNOWN`) with supporting signals and documented thresholds (`prep=900s`, `pickup=600s`, `delivery=1800s`, `rider_stale=60s`).
 
 ## Load simulator (G2 checkpoint)
@@ -241,7 +241,7 @@ offer or assignment rows together under locks to keep them synchronized.
 
 - **Consistency & locks**: Every mutation acquires PostgreSQL row locks in global order (`Order → Rider → Offer`, or `Order → Payment`) and compares offer deadlines against `clock_timestamp()`, never process clocks or `now()`.
 - **Outbox & idempotency**: State changes, order creation idempotency records, and dispatch triggers (`ORDER_READY`, `OFFER_EXPIRE`) commit atomically in PostgreSQL; BullMQ relays run outside transactions with stable UUID job IDs and reconciler recovery.
-- **Limitations**: ETAs use straight-line Haversine distance scaled by a fixed road multiplier (`1.2`) and speed (`4 m/s`) rather than live traffic routing. Support Q&A falls back deterministically to verified facts when no LLM provider is configured. Two-order route batching and surge radius expansion operate per pickup area using Redis GEO and PostgreSQL state; run migrations privately with `DIRECT_URL`. Runtime settings include `DATABASE_URL`, `REDIS_URL` (`rediss://` in production), `JWT_SECRET`, `PAYMENT_WEBHOOK_SECRET`, and `ENABLE_EVAL_ACTORS` (on evaluation hosts only) with both API and worker deployed on the same Git revision.
+- **Limitations**: ETAs use straight-line Haversine distance scaled by a fixed road multiplier (`1.2`) and speed (`4 m/s`) rather than live traffic routing. Support uses a small English intent classifier and server-rendered answers. Two-order route batching and surge radius expansion operate per pickup area using Redis GEO and PostgreSQL state; run migrations privately with `DIRECT_URL`. Runtime settings include `DATABASE_URL`, `REDIS_URL` (`rediss://` in production), `JWT_SECRET`, `PAYMENT_WEBHOOK_SECRET`, and `ENABLE_EVAL_ACTORS` (on evaluation hosts only) with both API and worker deployed on the same Git revision.
 
 ## Local verification results (post-bonus)
 

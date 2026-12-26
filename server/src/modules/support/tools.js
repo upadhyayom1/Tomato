@@ -24,7 +24,8 @@ export function createSupportTools({
 
   async function loadScopedOrder() {
     if (cachedOrder) return cachedOrder;
-    cachedOrder = await prisma.order.findUnique({
+    // Cache the in-flight promise before any of the three concurrent tools yields.
+    cachedOrder = prisma.order.findUnique({
       where: { id: orderId },
       select: {
         id: true,

@@ -119,7 +119,8 @@ describe.skipIf(!pgAvailable)('grounded support API and admin delay evidence', (
       })
       .expect(200);
 
-    expect(whereRes.body.source).toBe('fallback');
+    expect(whereRes.body.source).toBe('local_classifier');
+    expect(whereRes.body.intent).toBe('status');
     expect(whereRes.body.facts).toMatchObject({
       order_id: order.id,
       status: 'READY',
@@ -144,6 +145,9 @@ describe.skipIf(!pgAvailable)('grounded support API and admin delay evidence', (
       .set('Authorization', `Bearer ${customerToken}`)
       .send({ order_id: order.id, question: 'Why is it late?' })
       .expect(200);
+    expect(whyRes.body.intent).toBe('delay');
+    expect(whyRes.body.answer).toContain(whyRes.body.delay_evidence.summary);
+    expect(whyRes.body.answer).not.toBe(whereRes.body.answer);
     expect(whyRes.body.delay_evidence.category).toBe('OFFER_TIMEOUT');
     expect(whyRes.body.delay_evidence.summary).toContain('does not explain why riders did not respond');
 

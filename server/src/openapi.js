@@ -72,8 +72,33 @@ export const openapi = {
         },
       },
     },
+    '/api/admin/orders': {
+      get: {
+        summary: 'List the latest 50 orders for operations staff',
+        security: [{ bearerAuth: [] }],
+        responses: {
+          200: { description: 'Orders sorted by creation time, newest first' },
+          401: { $ref: '#/components/responses/Unauthorized' },
+          403: { $ref: '#/components/responses/Forbidden' },
+        },
+      },
+    },
+    '/api/eval/orders/{id}/pay': {
+      post: {
+        summary: 'Confirm test payment for an owned order on evaluation hosts',
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+        responses: {
+          200: { description: 'Test payment confirmed' },
+          401: { $ref: '#/components/responses/Unauthorized' },
+          403: { $ref: '#/components/responses/Forbidden' },
+          429: { $ref: '#/components/responses/TooManyRequests' },
+        },
+      },
+    },
     '/api/eval/actors': {
       post: {
+        parameters: [{ name: 'menu', in: 'query', schema: { type: 'string', enum: ['storefront'] } }],
         summary: 'Create isolated evaluation actors (only mounted when ENABLE_EVAL_ACTORS=true)',
         requestBody: {
           required: true,
@@ -590,6 +615,7 @@ export const openapi = {
         summary: 'List unexpired pending delivery offers for the authenticated rider',
         security: [{ bearerAuth: [] }],
         parameters: [
+          { name: 'expiry', in: 'query', schema: { type: 'boolean', default: false } },
           {
             name: 'id',
             in: 'path',
@@ -615,6 +641,7 @@ export const openapi = {
                         type: 'object',
                         required: ['offer_id', 'order_id'],
                         properties: {
+                          expires_at: { type: 'string', format: 'date-time', description: 'Only with expiry=true' },
                           offer_id: { type: 'string', format: 'uuid' },
                           order_id: { type: 'string', format: 'uuid' },
                         },
