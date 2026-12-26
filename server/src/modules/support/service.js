@@ -32,12 +32,15 @@ function answerOptions(order, eta, delay) {
     READY: order.assigned
       ? 'Your food is ready and a rider has been assigned for pickup.'
       : 'Your food is ready, but no rider is currently assigned.',
-    PICKED_UP: 'Your rider picked up your food and is on the way.',
+    PICKED_UP: eta.available && eta.eta_seconds === 0
+      ? 'Your rider is at the drop-off point. Delivery confirmation is pending.'
+      : 'Your rider picked up your food and is on the way.',
     DELIVERED: 'Your order has been delivered.',
     CANCELLED: 'Your order was cancelled.',
   };
   const options = { status: stages[order.status], evidence: delay.summary };
   if (['CANCELLED', 'DELIVERED'].includes(order.status)) return options;
+  if (order.status === 'PICKED_UP' && eta.available && eta.eta_seconds === 0) return options;
   if (eta.available) {
     const minutes = Math.ceil(eta.eta_seconds / 60);
     options.timing = minutes <= 1 ? 'Your rider is almost there.' : 'Estimated arrival in about ' + minutes + ' minutes.';
@@ -136,7 +139,10 @@ export async function answerSupportQuestion({
       source = 'fallback';
       log.warn('support.llm_fallback', {
         role: 'support',
-        code: classifyErrorCode(err, 'LLM_UNAVAILABLE'),
+        status: err.providerStatus,
+        code: err.message === 'Unsupported answer' ? 'UNVERIFIED_ANSWER'
+          : err.name === 'TimeoutError' ? 'TIMEOUT'
+          : err.providerStatus ? 'PROVIDER_HTTP_ERROR' : classifyErrorCode(err, 'LLM_UNAVAILABLE'),
       });
     }
   }

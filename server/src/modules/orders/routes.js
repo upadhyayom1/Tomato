@@ -1,3 +1,4 @@
+import { getRiderLocation } from '../riders/locationIndex.js';
 import { getRoadRoute } from '../tracking/roads.js';
 import express from 'express';
 import { createRateLimitMiddleware } from '../../middleware/rateLimit.js';
@@ -37,7 +38,20 @@ export function createOrdersRouter({ prisma, redis, city, tokenService, rateLimi
   router.get('/:id/route', authenticate, limitRead, async (req, res) => {
     const orderId = validateOrderId(req.params.id);
     const order = await getOrderForActor({ prisma, actor: req.actor, orderId });
-    const route = await getRoadRoute(order);
+    let route;
+    if (req.query.leg === 'pickup') {
+      const riderId = order.assigned_rider_id;
+      if (order.status === 'READY' && riderId) {
+        const location = await getRiderLocation(redis, { city, riderId });
+        if (location?.fresh) {
+          route = await getRoadRoute({
+            id: orderId + ':pickup:' + riderId, pickup: location, dropoff: order.pickup,
+          });
+        }
+      }
+    } else {
+      route = await getRoadRoute(order);
+    }
     res.json({ points: route?.points ?? [], distance_meters: route?.distance ?? null });
   });
 

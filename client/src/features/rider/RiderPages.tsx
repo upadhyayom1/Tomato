@@ -1,3 +1,4 @@
+import { kitchenTiming } from '../../utils/orderRules';
 import React, { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { Bike, Clock, History, MapPin, Navigation, Package, Power, Radar } from 'lucide-react';
@@ -118,7 +119,9 @@ export function RiderHomePage() {
     (o) =>
       rider.assignedOrderIds.includes(o.id) && o.status !== 'DELIVERED' && o.status !== 'CANCELLED',
   );
-  const primaryOrder = assignedOrders[0] ?? null;
+  const primaryOrder = assignedOrders.find(o => o.status === 'PICKED_UP') ?? assignedOrders[0] ?? null;
+  const approaching = primaryOrder?.status === 'READY' && primaryOrder.approachStartedAt != null
+    && primaryOrder.pickupEtaSeconds !== 0 && rider.online && nowMs - primaryOrder.approachStartedAt < 55000;
   const activeOffer = offers[0] ?? null;
   const offerSeconds = activeOffer ? getOfferRemainingSeconds(activeOffer.expiresAt, nowMs) : 0;
 
@@ -221,7 +224,7 @@ export function RiderHomePage() {
                     ]
                   : []
               }
-              fitKey={`rider-${rider.id}-${assignedOrders.length}`}
+              fitKey={`rider-${rider.id}-${assignedOrders.length}-${primaryOrder?.status}`}
               showApproximateNote={Boolean(primaryOrder && !primaryOrder.isRoadGeometry)}
             />
           </div>
@@ -365,9 +368,10 @@ export function RiderHomePage() {
                         variant="primary"
                         size="lg"
                         className="w-full"
+                        disabled={approaching || primaryOrder.loadingPickup}
                         onClick={() => transitionOrderStatus(primaryOrder.id, 'PICKED_UP')}
                       >
-                        Confirm Pickup · #{primaryOrder.shortCode}
+                        {primaryOrder.loadingPickup ? 'Loading pickup route…' : approaching ? kitchenTiming(primaryOrder) : 'Confirm Pickup · #' + primaryOrder.shortCode}
                       </Button>
                     )}
                     {primaryOrder.status === 'PICKED_UP' && (

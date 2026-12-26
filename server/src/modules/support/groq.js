@@ -30,7 +30,11 @@ export function createGroqClient(apiKey, model = 'llama-3.3-70b-versatile') {
           ],
         }),
       });
-      if (!response.ok) throw new Error('Support provider unavailable');
+      if (!response.ok) {
+        const error = new Error('Support provider unavailable');
+        error.providerStatus = response.status;
+        throw error;
+      }
       const data = await response.json();
       return replySchema.parse(JSON.parse(data.choices[0].message.content));
     },

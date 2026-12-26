@@ -1,4 +1,4 @@
-import { roadEta } from './roads.js';
+import { roadEta, pickupSeconds } from './roads.js';
 import express from 'express';
 import { AppError } from '../../errors/appError.js';
 import { createRateLimitMiddleware } from '../../middleware/rateLimit.js';
@@ -132,7 +132,7 @@ export function createTrackingRouter({
           pendingStops: routeInfo.stops,
         });
         if (typeof perOrder[orderId] === 'number') {
-          etaSeconds = roadEta(orderId, location, routeInfo.stops, perOrder[orderId]);
+          etaSeconds = roadEta(orderId, location, routeInfo.stops, perOrder[orderId], routeInfo.riderId);
         }
       }
 
@@ -143,6 +143,8 @@ export function createTrackingRouter({
         lat: location.lat,
         lng: location.lng,
         eta_seconds: etaSeconds,
+        pickup_eta_seconds: orderStatus === 'READY'
+          ? pickupSeconds(orderId, routeInfo?.riderId, location, pickup) : null,
         observed_at: new Date(observedAtMs).toISOString(),
         calculated_at: baseEta.calculated_at,
       }));

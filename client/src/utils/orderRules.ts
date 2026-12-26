@@ -239,7 +239,19 @@ export function generateIdempotencyKey(prefix = 'ord'): string {
 
 // Match the API's 1.2 road factor and 4 m/s speed. Preparation and
 // assignment time are unknown until the kitchen and rider respond.
+export function kitchenTiming(order: Order): string {
+  if (order.status === 'READY') {
+    const seconds = order.pickupEtaSeconds;
+    if (seconds == null) return 'Waiting for GPS';
+    if (seconds === 0) return 'At kitchen';
+    return seconds < 60 ? 'Pickup in <1 min' : 'Pickup in ' + Math.ceil(seconds / 60) + ' min';
+  }
+  if (order.etaMinutes == null) return 'Waiting for GPS';
+  return order.etaMinutes === 0 ? 'At drop-off' : 'Delivery in ' + order.etaMinutes + ' min';
+}
+
 export function deliveryTiming(order: Order): string {
+  if (order.status === 'PICKED_UP' && order.etaMinutes === 0) return 'Rider at drop-off';
   if (order.status === 'DELIVERED') return 'Delivered';
   if (order.status === 'CANCELLED') return 'Order cancelled';
   if (order.etaMinutes != null) {

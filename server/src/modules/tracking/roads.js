@@ -54,9 +54,25 @@ export function cachedRoad(id) {
 
 // Project a fresh ping onto the nearest street segment. Keep the previous
 // estimator for off-route riders or a route with multiple outstanding stops.
-export function roadEta(id, location, stops, fallback) {
+export function pickupSeconds(id, riderId, location, pickup) {
+  const route = cachedRoad(id + ':pickup:' + riderId);
+  const meters = (route && remainingMeters(route, location)) ??
+    (haversineDistanceMeters(location, pickup) * 1.2);
+  return Math.round(meters / DEFAULT_SPEED_MPS);
+}
+
+export function roadEta(id, location, stops, fallback, riderId) {
   const route = cachedRoad(id);
-  if (!route || stops?.length !== 1 || stops[0].orderId !== id) return fallback;
+  if (!route || !stops?.length || stops.some(stop => stop.orderId !== id)) return fallback;
+  if (stops.length === 2 && stops[0].type === 'PICKUP') {
+    return pickupSeconds(id, riderId, location, stops[0]) + Math.round(route.distance / DEFAULT_SPEED_MPS);
+  }
+  if (stops.length !== 1) return fallback;
+  const meters = remainingMeters(route, location);
+  return meters == null ? fallback : Math.round(meters / DEFAULT_SPEED_MPS);
+}
+
+function remainingMeters(route, location) {
   const scale = Math.cos(location.lat * Math.PI / 180);
   let closest = 60;
   let remaining;
@@ -73,5 +89,5 @@ export function roadEta(id, location, stops, fallback) {
       remaining = route.distance - route.distances[i - 1] - t*(route.distances[i] - route.distances[i - 1]);
     }
   }
-  return remaining == null ? fallback : Math.round(remaining / DEFAULT_SPEED_MPS);
+  return remaining == null ? null : Math.max(0, remaining);
 }

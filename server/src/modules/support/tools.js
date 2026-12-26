@@ -188,7 +188,7 @@ export function createSupportTools({
       const route = await loadPendingRouteStopsForOrder(prisma, orderId).catch(() => null);
       if (route?.stops.length && route.riderId === activeOffer.riderId) {
         const times = computePerOrderRouteEtas({ riderLocation: cachedLocation, pendingStops: route.stops });
-        eta.eta_seconds = roadEta(orderId, cachedLocation, route.stops, times[orderId] ?? eta.eta_seconds);
+        eta.eta_seconds = roadEta(orderId, cachedLocation, route.stops, times[orderId] ?? eta.eta_seconds, route.riderId);
       }
     }
     return eta;

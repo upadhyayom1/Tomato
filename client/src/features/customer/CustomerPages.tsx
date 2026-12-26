@@ -1347,7 +1347,7 @@ export function CustomerTrackOrderPage() {
                       ]
                     : []
                 }
-                fitKey={order.id}
+                fitKey={order.id + order.status + order.riderId}
                 showApproximateNote={!order.isRoadGeometry && order.routePoints.length >= 2}
               />
             ) : (

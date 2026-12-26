@@ -444,7 +444,9 @@ export const openapi = {
       get: {
         summary: 'Street geometry for an authorized order map',
         security: [{ bearerAuth: [] }],
-        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+        parameters: [
+          { name: 'leg', in: 'query', schema: { type: 'string', enum: ['pickup', 'delivery'], default: 'delivery' } },
+          { name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
         responses: {
           200: { description: 'Ordered lat/lng points and distance_meters. Empty points indicate unavailable routing.' },
           401: { $ref: '#/components/responses/Unauthorized' },

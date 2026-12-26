@@ -137,6 +137,9 @@ export interface Order {
   riderName: string | null;
   riderVehicle?: string | null;
   riderLocation: RiderLocationSnapshot | null;
+  loadingPickup?: boolean;
+  pickupEtaSeconds?: number | null;
+  approachStartedAt?: number;
   routePoints: LatLng[];
   isRoadGeometry: boolean;
   etaMinutes: number | null;

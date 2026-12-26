@@ -33,6 +33,7 @@ import {
   formatElapsedSince,
   formatINR,
   getAssignmentLabel,
+  kitchenTiming,
 } from '../../utils/orderRules';
 import type { Order } from '../../types/domain';
 
@@ -159,7 +160,8 @@ export function RestaurantBoardPage() {
   const [search, setSearch] = useState('');
   const [soundOn, setSoundOn] = useState(false);
   const [mobileTab, setMobileTab] = useState<(typeof COLUMNS)[number]['key']>('PLACED');
-  const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
+  const [selection, setSelectedOrder] = useState<Order | null>(null);
+  const selectedOrder = orders.find(o => o.id === selection?.id);
   const [cancelOrder, setCancelOrder] = useState<Order | null>(null);
 
   const liveOrders = useMemo(() => {
@@ -287,7 +289,7 @@ export function RestaurantBoardPage() {
           {order.status === 'READY' && (
             <div className="w-full flex items-center justify-between text-xs">
               <span className="font-medium text-[#16834B] dark:text-[#34B774]">
-                {getAssignmentLabel(order)}
+                {order.riderId ? kitchenTiming(order) : getAssignmentLabel(order)}
               </span>
               {order.riderName && (
                 <span className="text-[#737373] dark:text-[#A3A3A3] truncate max-w-[110px]">
@@ -300,10 +302,10 @@ export function RestaurantBoardPage() {
           {order.status === 'PICKED_UP' && (
             <div className="w-full flex items-center justify-between text-xs">
               <span className="text-[#737373] dark:text-[#A3A3A3]">
-                {order.riderName ?? 'Rider'} en route
+                {order.riderName ?? 'Rider'}
               </span>
               <span className="font-medium tabular-nums">
-                {order.etaMinutes != null ? `${order.etaMinutes}m ETA` : '—'}
+                {kitchenTiming(order)}
               </span>
             </div>
           )}
@@ -422,7 +424,9 @@ export function RestaurantBoardPage() {
             </div>
 
             {selectedOrder.riderLocation && (
-              <div className="h-52 rounded-[12px] overflow-hidden border border-[#EAEAEA] dark:border-[#353535]">
+              <div>
+                <p className="text-sm font-medium mb-2">{kitchenTiming(selectedOrder)}</p>
+                <div className="h-52 rounded-[12px] overflow-hidden border border-[#EAEAEA] dark:border-[#353535]">
                 <DeliveryMap
                   center={selectedOrder.riderLocation}
                   zoom={14}
@@ -451,8 +455,16 @@ export function RestaurantBoardPage() {
                       completedToday: 0,
                     },
                   ]}
-                  fitKey={`rest-${selectedOrder.id}`}
+                  selectedRiderId={selectedOrder.riderId}
+                  routes={[{
+                    id: selectedOrder.id,
+                    points: selectedOrder.routePoints,
+                    isRoadGeometry: selectedOrder.isRoadGeometry,
+                    highlighted: true,
+                  }]}
+                  fitKey={`rest-${selectedOrder.id}-${selectedOrder.status}`}
                 />
+                </div>
               </div>
             )}
 

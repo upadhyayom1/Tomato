@@ -126,7 +126,7 @@ export async function startLive() {
     online: false,
     assignedOrderIds: [],
     maxCapacity: r.capacity,
-    location: near,
+    location: (same && saved.riderPosition) || near,
     headingDeg: 0,
     lastLocationUpdate: '',
     area: 'Bengaluru',
@@ -156,6 +156,7 @@ export async function startLive() {
       key,
       JSON.stringify({
         session,
+        riderPosition: get().riders[0].location,
         orders: orders.map(o => ({ ...o, routePoints: [], isRoadGeometry: false })),
         basket: {
           cart,
@@ -171,6 +172,7 @@ export async function startLive() {
   store.subscribe((s, prev) => {
     if (
       s.orders !== prev.orders ||
+      s.riders[0]?.location !== prev.riders[0]?.location ||
       s.cart !== prev.cart ||
       s.deliveryCoords !== prev.deliveryCoords
     )
@@ -216,6 +218,7 @@ export async function startLive() {
             lat: number;
             lng: number;
             eta_seconds: number;
+            pickup_eta_seconds?: number | null;
           };
           const current = get().orders.find((x) => x.id === o.id);
           if (!current || !active(current)) return;
@@ -225,6 +228,7 @@ export async function startLive() {
             put({
               ...current,
               riderLocation: { lat: event.lat, lng: event.lng, updatedAt: event.observed_at },
+              pickupEtaSeconds: event.pickup_eta_seconds,
               etaMinutes: event.eta_seconds == null ? null : Math.ceil(event.eta_seconds / 60),
             });
           }
@@ -233,17 +237,39 @@ export async function startLive() {
     );
   }
   const retryAt = new Map<string, number>();
-  async function loadRoad(id: string) {
-    if ((retryAt.get(id) ?? 0) > Date.now()) return;
-    retryAt.set(id, Date.now() + 35000);
+  const legKey = (order: Order) => order.status === 'READY' && order.riderId
+    ? order.id + ':pickup:' + order.riderId : order.id;
+  const roads = new Map<string, LatLng[]>();
+  const loadingPickup = new Set<string>();
+  async function loadRoad(order: Order) {
+    const key = legKey(order);
+    if ((retryAt.get(key) ?? 0) > Date.now()) return;
+    retryAt.set(key, Date.now() + 8000);
+    const pickup = key !== order.id;
+    if (pickup) {
+      loadingPickup.add(key);
+      put({ ...order, loadingPickup: true });
+    }
     try {
-      const { points } = await request<{ points: LatLng[] }>('/orders/' + id + '/route', { token: c.token });
-      const current = get().orders.find(o => o.id === id);
-      if (current && active(current) && points.length >= 2) {
-        put({ ...current, routePoints: points, isRoadGeometry: true });
+      const path = '/orders/' + order.id + '/route' + (pickup ? '?leg=pickup' : '');
+      const { points } = await request<{ points: LatLng[] }>(path, { token: c.token });
+      const current = get().orders.find(o => o.id === order.id);
+      if (!current || !active(current)) return;
+      if (points.length >= 2) {
+        roads.set(key, points);
+        if (key === legKey(current)) {
+          put({ ...current, routePoints: points, isRoadGeometry: true,
+            approachStartedAt: pickup ? current.approachStartedAt ?? Date.now() : undefined });
+        }
       }
     } catch {
-      // The periodic order refresh retries failed routes without blocking checkout.
+      // A missing route must not block the order or reset the last rider position.
+    } finally {
+      if (pickup) {
+        loadingPickup.delete(key);
+        const current = get().orders.find(o => o.id === order.id);
+        if (current && legKey(current) === key) put({ ...current, loadingPickup: false });
+      }
     }
   }
 
@@ -253,6 +279,9 @@ export async function startLive() {
     const id = data.assigned_rider_id ?? null;
     const done = ['CANCELLED', 'DELIVERED'].includes(data.status);
     const at = (status: string) => data.history?.find((x) => x.status === status)?.at;
+    const approach = data.status === 'READY' && id;
+    const road = roads.get(approach ? data.id + ':pickup:' + id : data.id);
+    const origin = id === r.id ? get().riders[0].location : prev?.riderLocation;
     const o: Order = {
       id: data.id,
       shortCode: data.id.slice(0, 8).toUpperCase(),
@@ -291,8 +320,11 @@ export async function startLive() {
               ? 'SEARCHING'
               : 'UNASSIGNED',
       etaMinutes: done ? null : (prev?.etaMinutes ?? null),
-      routePoints: prev?.isRoadGeometry ? prev.routePoints : [pickup, data.dropoff],
-      isRoadGeometry: Boolean(prev?.isRoadGeometry),
+      loadingPickup: loadingPickup.has(data.id + ':pickup:' + id),
+      pickupEtaSeconds: approach ? prev?.pickupEtaSeconds : null,
+      approachStartedAt: approach && prev?.riderId === id ? prev.approachStartedAt : undefined,
+      routePoints: road ?? (approach ? (origin ? [origin, pickup] : []) : [pickup, data.dropoff]),
+      isRoadGeometry: Boolean(road),
       dispatchDecisions: [],
       pickedUpAt: at('PICKED_UP'),
       prepStartedAt: at('ACCEPTED'),
@@ -300,7 +332,7 @@ export async function startLive() {
       deliveredAt: at('DELIVERED'),
     };
     put(o);
-    if (active(o) && !o.isRoadGeometry && data.pickup) void loadRoad(o.id);
+    if (active(o) && !o.isRoadGeometry && data.pickup) void loadRoad(o);
     return o;
   }
   const versions = new Map<string, number>();
@@ -321,13 +353,20 @@ export async function startLive() {
     try {
       const trip = get().orders.find((o) => o.status === 'PICKED_UP' && o.riderId === r.id);
       const assigned = get().orders.find(o => o.status === 'READY' && o.riderId === r.id);
-      let pos = assigned?.routePoints[0] ?? near;
+      let pos = get().riders[0].location;
+      if (!trip && assigned?.isRoadGeometry && assigned.approachStartedAt) {
+        const road = measureRoad(assigned.routePoints);
+        // Compress the pickup leg for the live evaluation, as with the delivery leg.
+        const duration = Math.max(20000, Math.min(45000, road.length * 40));
+        const progress = Math.max(0, (Date.now() - assigned.approachStartedAt) / duration);
+        pos = road.at(road.length * progress);
+      }
       if (trip) {
         const road = measureRoad(trip.routePoints);
         const elapsed = Date.now() - Date.parse(trip.pickedUpAt || trip.updatedAt);
         pos = trip.isRoadGeometry
           ? road.at(road.length * Math.max(0, elapsed / 90000))
-          : trip.restaurantLocation;
+          : pos;
       }
       await request('/riders/' + r.id + '/location', { method: 'POST', token: r.token, body: pos });
       updateBike({
@@ -446,7 +485,7 @@ export async function startLive() {
     for (const order of get().orders) {
       const observed = order.riderLocation?.updatedAt;
       if (active(order) && observed && Date.now() - Date.parse(observed) >= 60000) {
-        put({ ...order, riderLocation: null, etaMinutes: null });
+        put({ ...order, riderLocation: null, etaMinutes: null, pickupEtaSeconds: null });
       }
     }
     void poll();
