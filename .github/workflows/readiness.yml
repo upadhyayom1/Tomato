@@ -1,0 +1,35 @@
+name: Tomato live readiness
+
+on:
+  schedule:
+    - cron: '3,13,23,33,43,53 * * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/readiness.yml']
+
+permissions: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check API, PostgreSQL and Redis
+        shell: bash
+        run: |
+          set -euo pipefail
+          for attempt in 1 2; do
+            if curl --silent --show-error --fail --connect-timeout 10 --max-time 75 \
+                --write-out '%{stderr}HTTP %{http_code} in %{time_total}s\n' \
+                https://tomato-live-om.onrender.com/ready \
+              | jq -e '.status == "ready" and .dependencies.database == "ok" and .dependencies.redis == "ok"'; then
+              exit 0
+            fi
+            if [[ "$attempt" == 1 ]]; then
+              echo "::warning::Readiness check failed. Retrying once."
+              sleep 10
+            fi
+          done
+          echo "::error::Tomato Live failed both readiness checks."
+          exit 1
