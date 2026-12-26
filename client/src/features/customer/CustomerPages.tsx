@@ -1321,7 +1321,8 @@ export function CustomerTrackOrderPage() {
                     highlighted: true,
                   },
                 ]}
-                customerPin={{ location: order.customerLocation, label: order.customerArea }}
+                customerPin={order.status === 'READY' && order.riderId && order.isRoadGeometry
+                  ? null : { location: order.customerLocation, label: order.customerArea }}
                 riders={
                   assignedRider && (mode === 'demo' || order.riderLocation)
                     ? [

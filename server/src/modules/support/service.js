@@ -38,7 +38,8 @@ function answerOptions(order, eta, delay) {
     DELIVERED: 'Your order has been delivered.',
     CANCELLED: 'Your order was cancelled.',
   };
-  const options = { status: stages[order.status], evidence: delay.summary };
+  const options = { status: stages[order.status], evidence: delay.category === 'UNKNOWN'
+    ? 'The latest updates don’t show a specific reason for a delay.' : delay.summary };
   if (['CANCELLED', 'DELIVERED'].includes(order.status)) return options;
   if (order.status === 'PICKED_UP' && eta.available && eta.eta_seconds === 0) return options;
   if (eta.available) {

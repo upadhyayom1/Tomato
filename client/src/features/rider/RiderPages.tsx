@@ -211,7 +211,9 @@ export function RiderHomePage() {
               zoom={14}
               riders={[rider]}
               selectedRiderId={rider.id}
-              stops={stops}
+              stops={primaryOrder?.status === 'READY' && primaryOrder.isRoadGeometry
+                ? stops.filter(stop => stop.type === 'PICKUP' && stop.orderId === primaryOrder.id)
+                : stops}
               routes={
                 primaryOrder && primaryOrder.routePoints.length >= 2
                   ? [
