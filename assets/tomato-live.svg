@@ -1,0 +1,168 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1160" height="1440" viewBox="0 0 1160 1440" role="img" aria-labelledby="title desc">
+  <title id="title">Tomato Live architecture and order workflow</title>
+  <desc id="desc">Customers, restaurants, riders and admins use Express. The API and a separate worker share PostgreSQL and Redis. A paid order becomes ready, its outbox event enters BullMQ, and a worker reserves a rider slot. Expired offers release the slot and retry. Accepted trips stream location, status and ETA to the customer until delivery.</desc>
+  <defs>
+    <style>
+      text { font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; fill: #172939 }
+      .title { font-size: 34px; font-weight: 700; letter-spacing: -1px }
+      .section { font-size: 29px; font-weight: 700; letter-spacing: -.6px }
+      .head { font-size: 23px; font-weight: 700 }
+      .copy { font-size: 20px; fill: #415565 }
+      .small { font-size: 18px; fill: #455969 }
+      .caption { font-size: 16px; letter-spacing: 1.6px; font-weight: 700; fill: #536574 }
+      .white { fill: #fff }
+      .pale { fill: #dce7ef }
+      .green { fill: #006d5f }
+      .red { fill: #b73223 }
+      .num { font-size: 18px; font-weight: 700; text-anchor: middle; fill: #fff }
+      .panel { stroke: #ccd7de; stroke-width: 1.6; fill: #fff }
+      .rule { stroke: #d4dde3; stroke-width: 1.5; fill: none }
+      .wire { stroke: #5a6d7c; stroke-width: 2.6; fill: none; marker-end: url(#tip) }
+      .both { marker-start: url(#back) }
+      .live { stroke: #007969; stroke-width: 3; fill: none; marker-end: url(#liveTip) }
+      .retry { stroke: #c94330; stroke-width: 2.6; fill: none; stroke-dasharray: 7 5; marker-end: url(#retryTip) }
+      .icon { fill: none; stroke: #263d50; stroke-width: 2.3; stroke-linecap: round; stroke-linejoin: round }
+    </style>
+    <marker id="tip" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto"><path fill="#5a6d7c" d="M1 1L7 4L1 7Z"/></marker>
+    <marker id="back" markerWidth="8" markerHeight="8" refX="2" refY="4" orient="auto"><path fill="#5a6d7c" d="M7 1L1 4L7 7Z"/></marker>
+    <marker id="liveTip" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto"><path fill="#007969" d="M1 1L7 4L1 7Z"/></marker>
+    <marker id="retryTip" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto"><path fill="#c94330" d="M1 1L7 4L1 7Z"/></marker>
+  </defs>
+
+  <rect width="1160" height="1440" fill="#f8fafb"/>
+  <g transform="translate(47 37)">
+    <path fill="#df4833" d="M23 7C10 2 0 9 0 21C0 34 11 43 23 43S46 34 46 21C46 9 36 2 23 7Z"/>
+    <path fill="#067565" d="M22 7L17 0L24 3L31 0L29 6L39 9L27 10L23 16L20 10L9 9Z"/>
+    <path d="M8 23Q8 17 13 15" stroke="#fff" stroke-width="3" fill="none" stroke-linecap="round"/>
+  </g>
+  <text x="108" y="72" class="title">Tomato Live</text>
+  <text x="1112" y="68" text-anchor="end" class="caption">ORDER DISPATCH AND LIVE TRACKING</text>
+
+  <!-- The single web application has four role-specific views. -->
+  <rect x="48" y="113" width="1064" height="99" rx="16" class="panel"/>
+  <path d="M314 132V193M580 132V193M846 132V193" class="rule"/>
+  <g class="icon">
+    <g transform="translate(72 140)">
+      <path d="M3 10H32L35 39H0ZM11 14V7A7 7 0 0 1 25 7V14"/>
+    </g>
+    <g transform="translate(338 143)">
+      <path d="M4 14V35H34V14M0 11L5 0H33L38 11M0 11Q4 20 10 11Q14 20 19 11Q24 20 28 11Q34 20 38 11M13 35V23H24V35"/>
+    </g>
+    <g transform="translate(600 142)">
+      <circle cx="9" cy="29" r="8"/><circle cx="42" cy="29" r="8"/>
+      <path d="M9 29L18 12H34L24 29H9M24 29L15 7H10M42 29L32 3H25"/>
+    </g>
+    <g transform="translate(873 140)">
+      <path d="M17 0L33 6V17Q33 31 17 40Q1 31 1 17V6ZM10 19L15 24L25 14"/>
+    </g>
+  </g>
+  <text x="125" y="155" class="head">Customer</text><text x="125" y="183" class="small">Order and track</text>
+  <text x="392" y="155" class="head">Restaurant</text><text x="392" y="183" class="small">Accept and prepare</text>
+  <text x="664" y="155" class="head">Rider</text><text x="664" y="183" class="small">Pick up and deliver</text>
+  <text x="924" y="155" class="head">Admin</text><text x="924" y="183" class="small">Inspect decisions</text>
+
+  <path d="M76 282V219" class="live"/>
+  <text x="90" y="255" class="small green">SSE</text>
+  <path d="M180 212V276" class="wire"/>
+  <text x="195" y="255" class="small">HTTPS / JSON</text>
+  <text x="1112" y="255" text-anchor="end" class="small">React + Vite client  ·  One Render service runs two Node.js processes</text>
+
+  <!-- Each process talks directly to both stores. BullMQ jobs are relayed by the worker. -->
+  <rect x="48" y="282" width="306" height="314" rx="17" fill="#172e42"/>
+  <rect x="806" y="282" width="306" height="314" rx="17" fill="#172e42"/>
+  <text x="72" y="321" class="caption pale">HTTP PROCESS</text>
+  <text x="72" y="364" class="section white">Express API</text>
+  <text x="830" y="321" class="caption pale">BACKGROUND PROCESS</text>
+  <text x="830" y="364" class="section white">BullMQ worker</text>
+  <path d="M72 387H330M830 387H1088" fill="none" stroke="#506677" stroke-width="1.5"/>
+  <g>
+    <text x="72" y="425" class="copy white">JWT and rate limits</text>
+    <text x="72" y="461" class="copy white">Orders and payments</text>
+    <text x="72" y="497" class="copy white">Rider GPS and offers</text>
+    <text x="72" y="533" class="copy white">Tracking and ETA</text>
+    <text x="72" y="569" class="copy white">Support and admin</text>
+    <text x="830" y="425" class="copy white">Outbox relay</text>
+    <text x="830" y="461" class="copy white">Nearby rider search</text>
+    <text x="830" y="497" class="copy white">Surge and batching</text>
+    <text x="830" y="533" class="copy white">Reservations and expiry</text>
+    <text x="830" y="569" class="copy white">Recovery and cleanup</text>
+  </g>
+
+  <rect x="417" y="282" width="326" height="145" rx="16" fill="#edf3ff" stroke="#b8cde8" stroke-width="1.6"/>
+  <rect x="417" y="451" width="326" height="145" rx="16" fill="#e4f5f1" stroke="#a9d5ca" stroke-width="1.6"/>
+  <text x="437" y="317" class="head">PostgreSQL</text><text x="722" y="316" text-anchor="end" class="caption">NEON</text>
+  <text x="437" y="350" class="small">Orders, payments and outbox</text>
+  <text x="437" y="378" class="small">Offers, capacity and routes</text>
+  <text x="437" y="406" class="small">Assignments and decisions</text>
+  <text x="437" y="486" class="head">Redis</text><text x="722" y="485" text-anchor="end" class="caption green">UPSTASH</text>
+  <text x="437" y="519" class="small">GEO index and last ping</text>
+  <text x="437" y="547" class="small">BullMQ dispatch queue</text>
+  <text x="437" y="575" class="small">Pub/Sub and rate counters</text>
+  <path d="M361 354H410" class="wire both"/><path d="M750 354H799" class="wire both"/>
+  <path d="M361 523H410" class="wire both"/><path d="M750 523H799" class="wire both"/>
+
+  <path d="M201 649V604" class="wire"/>
+  <path d="M315 596V622H934V642" class="wire"/>
+  <path d="M580 622V642" class="wire"/>
+  <circle cx="580" cy="622" r="4" fill="#5a6d7c"/>
+  <rect x="48" y="649" width="1064" height="89" rx="14" class="panel"/>
+  <path d="M390 667V720M758 667V720" class="rule"/>
+  <text x="72" y="686" class="head">Mock payment provider</text><text x="72" y="714" class="small">Signed webhook to the API</text>
+  <text x="415" y="686" class="head">OSRM</text><text x="415" y="714" class="small">Pickup and delivery geometry</text>
+  <text x="782" y="686" class="head">Groq · optional</text><text x="782" y="714" class="small">Selects verified reply sections</text>
+
+  <!-- An order's successful path, with the timeout loop shown separately. -->
+  <path d="M48 782H1112" class="rule"/>
+  <text x="48" y="841" class="title">From checkout to delivery</text>
+  <text x="1112" y="837" text-anchor="end" class="caption">ONE ORDER</text>
+  <path d="M74 897V1366" stroke="#aebecb" stroke-width="3" fill="none"/>
+  <g fill="#203e55">
+    <circle cx="74" cy="897" r="21"/><circle cx="74" cy="974" r="21"/>
+    <circle cx="74" cy="1051" r="21"/><circle cx="74" cy="1128" r="21"/>
+    <circle cx="74" cy="1205" r="21"/><circle cx="74" cy="1282" r="21"/>
+    <circle cx="74" cy="1359" r="21" fill="#007969"/>
+  </g>
+  <text x="74" y="903" class="num">1</text>
+  <text x="74" y="980" class="num">2</text>
+  <text x="74" y="1057" class="num">3</text>
+  <text x="74" y="1134" class="num">4</text>
+  <text x="74" y="1211" class="num">5</text>
+  <text x="74" y="1288" class="num">6</text>
+  <text x="74" y="1365" class="num">7</text>
+  <text x="116" y="901" class="head">Customer places an order</text>
+  <text x="116" y="929" class="copy">Save PLACED, prices and the idempotency key.</text>
+  <text x="116" y="978" class="head">Payment clears and the kitchen accepts</text>
+  <text x="116" y="1006" class="copy">Check the signature and amount before ACCEPTED.</text>
+  <text x="116" y="1055" class="head">Restaurant marks the order READY</text>
+  <text x="116" y="1083" class="copy">Save the event. The relay queues a dispatch job.</text>
+  <text x="116" y="1132" class="head">Worker selects the nearest eligible rider</text>
+  <text x="116" y="1160" class="copy">Lock order and rider. Hold one slot for 30 s.</text>
+  <text x="116" y="1209" class="head">Rider accepts and heads to the kitchen</text>
+  <text x="116" y="1237" class="copy">Move the slot to active. The order stays READY.</text>
+  <text x="116" y="1286" class="head">Rider confirms pickup</text>
+  <text x="116" y="1314" class="copy">PICKED_UP starts the delivery leg.</text>
+  <text x="116" y="1363" class="head green">Rider delivers the order</text>
+  <text x="116" y="1391" class="copy">Save DELIVERED, free the slot and end tracking.</text>
+
+  <rect x="731" y="875" width="381" height="119" rx="14" fill="#edf3ff" stroke="#b8cde8" stroke-width="1.5"/>
+  <text x="754" y="908" class="caption">CANCELLATION</text>
+  <text x="754" y="940" class="copy">Roles depend on the order stage.</text>
+  <text x="754" y="969" class="copy">Release any held slot and stop.</text>
+
+  <rect x="731" y="1021" width="381" height="144" rx="14" fill="#fff0eb" stroke="#edb9ae" stroke-width="1.5"/>
+  <path d="M603 1131H724" class="retry"/>
+  <path d="M731 1077H603" class="retry"/>
+  <text x="754" y="1055" class="caption red">OFFER EXPIRES</text>
+  <text x="754" y="1087" class="copy">Reject late acceptance with 409.</text>
+  <text x="754" y="1115" class="copy">Free the reserved slot and queue</text>
+  <text x="754" y="1143" class="copy">a search for the next rider.</text>
+
+  <rect x="731" y="1192" width="381" height="205" rx="14" fill="#e4f5f1" stroke="#a9d5ca" stroke-width="1.5"/>
+  <path d="M603 1212H724" class="live"/>
+  <text x="754" y="1226" class="caption green">LIVE TRACKING</text>
+  <text x="754" y="1259" class="copy">Rider sends GPS every 5 s.</text>
+  <text x="754" y="1290" class="copy">Redis publishes the update.</text>
+  <text x="754" y="1321" class="copy">The API checks the assignment</text>
+  <text x="754" y="1352" class="copy">and streams location, status and</text>
+  <text x="754" y="1383" class="copy">ETA to the customer over SSE.</text>
+</svg>

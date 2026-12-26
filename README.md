@@ -1,281 +1,213 @@
 # Tomato Live
 
-Express API and BullMQ worker for real-time food delivery dispatch. Use Node.js 22.13+ and npm.
+Tomato Live dispatches food orders to nearby riders and streams their progress to customers. A restaurant marks a paid order ready, a BullMQ worker offers it to the nearest eligible rider, and the customer receives location and ETA updates over Server-Sent Events (SSE).
 
-## Repository layout
+[Live app](https://tomato-live-om.onrender.com/) · [Swagger UI](https://tomato-live-om.onrender.com/docs/) · [OpenAPI JSON](https://tomato-live-om.onrender.com/openapi.json) · [Architecture and workflow diagram](architecture.md) · [Service readiness](https://tomato-live-om.onrender.com/ready)
 
-- `client/` contains the Vite frontend with four connected evaluation roles and an offline preview.
-- `server/` contains the Express API, BullMQ worker, Prisma migrations and backend tests.
+[API walkthrough](#api-walkthrough) · [Run from source](#run-from-source) · [Hosted tests](#verify-the-hosted-api) · [Benchmark](#hosted-benchmark)
 
-## Hosted checks
+## Try a delivery
 
-[Service readiness](https://tomato-live-om.onrender.com/ready) checks PostgreSQL and Redis. [GitHub Actions](https://github.com/upadhyayom1/Tomato/actions/workflows/readiness.yml) requests this endpoint on a five-minute schedule, retries once, and fails if either dependency is down. The workflow also supports manual runs. Scheduled jobs can be delayed. Render free instances can still restart or sleep.
+Use the [connected app](https://tomato-live-om.onrender.com/) in one browser tab. The role switcher keeps the same order visible as you move between accounts. Use fictional addresses and test data. The evaluation service stores orders and simulates payment.
 
-To check the hosted API from `server/`, set the deployment's payment secret in the ignored `.env` and run the following. These commands create persistent test orders. Isolate runs in the same city by waiting at least 60 seconds for previous riders to go offline.
+1. **Customer** — Add a dish, set the drop-off, and place an order. Complete the test payment if it is pending.
+2. **Restaurant** — Accept the paid order, then mark it ready. This queues dispatch.
+3. **Rider** — Go online and accept the offer within 30 seconds. Watch the rider approach the kitchen, then confirm pickup.
+4. **Customer** — Open live tracking. Watch the rider and ETA change. Ask “Where is my order?” or “Why is it late?” in Order help.
+5. **Rider** — Confirm delivery. Switch back to the customer to check the final status.
+6. **Admin** — With a [privately provisioned token](#admin-access), inspect the dispatch decisions, search radius and delay evidence for the order.
+
+The [sample tour](https://tomato-live-om.onrender.com/?preview) keeps its orders in the browser. Choose **Exit demo** to use the hosted API.
+
+## How it works
+
+| Component | Responsibility |
+| --- | --- |
+| [Express API](server/src/app.js) | Authenticates role-scoped JWTs, validates requests with Zod, prices orders, verifies payments and serves the tracking stream. |
+| [PostgreSQL on Neon](server/prisma/schema.prisma) | Stores orders, payment events, rider capacity, offers, assignments, route stops and dispatch work. Prisma manages the schema and shares a connection pool with parameterized SQL. |
+| [Redis on Upstash](server/src/modules/riders/locationIndex.js) | Indexes GPS positions and last-seen times, publishes tracking updates, holds rate limits and backs BullMQ. |
+| [Dispatch worker](server/src/worker.js) | Publishes committed work, finds riders, reserves capacity, expires unanswered offers and recovers stalled orders. |
+| [React client](client/src/services/live.ts) | Connects the four roles to the same API. Vite builds the client and Leaflet displays the delivery route. |
+
+**Order lifecycle**
+
+`PLACED → ACCEPTED → READY → PICKED_UP → DELIVERED`
+
+Payment success lets the restaurant accept the order. A rider accepting an offer creates an assignment while the order stays `READY`. Only the assigned rider can confirm pickup and delivery. See the [state and cancellation rules](architecture.md#order-and-payment-states) and [concurrency controls](architecture.md#how-assignment-stays-safe).
+
+## API walkthrough
+
+Use the hosted origin `https://tomato-live-om.onrender.com`. Send JSON bodies with `Content-Type: application/json`. For protected requests, send `Authorization: Bearer <token>` for the role making the request. Monetary values are **integer paise** in INR.
+
+### Create evaluation accounts
+
+These shell examples use curl, jq and Node.js. The first request creates a customer, a restaurant with a menu and a rider. Keep the returned tokens private.
 
 ```sh
-node --env-file=.env scripts/check-live.js https://tomato-live-om.onrender.com
-npm run simulate -- --url https://tomato-live-om.onrender.com --profile burst --poll-ms 2000 --max-drain-ms 90000
+BASE=https://tomato-live-om.onrender.com
+ACTORS=$(curl -fsS "$BASE/api/eval/actors" \
+  -H 'Content-Type: application/json' \
+  -d '{"riders":1,"restaurants":1,"customers":1,"near":{"lat":12.97,"lng":77.64},"rider_capacity":2}')
+RESTAURANT_ID=$(printf '%s' "$ACTORS" | jq -er '.restaurants[0].id')
+CUSTOMER_TOKEN=$(printf '%s' "$ACTORS" | jq -er '.customers[0].token')
+RESTAURANT_TOKEN=$(printf '%s' "$ACTORS" | jq -er '.restaurants[0].token')
+RIDER_ID=$(printf '%s' "$ACTORS" | jq -er '.riders[0].id')
+RIDER_TOKEN=$(printf '%s' "$ACTORS" | jq -er '.riders[0].token')
 ```
 
-The first command verifies payment gating, replay rejection, a four-way acceptance race, two distinct tracking estimates, support and delivery. The second schedules 300 orders over 120 seconds. It measures when a rider observes an offer, including the polling delay. GPS runs independently on a five-second timer. The client reports duplicate successful assignments, peak rider load, response status counts and per-endpoint latency. Database invariant tests are in `server/tests/integration/dispatch-races-pg.test.js`.
+The response contains `riders`, `restaurants` and `customers` arrays. Each entry has an `id` and a `token`. Riders also have a `capacity`. A rider appears in the geographic index after the first location ping.
 
-### Hosted result on 27 December 2026 IST
+### Place and pay for an order
 
-On [revision 9d4ae99](https://github.com/upadhyayom1/Tomato/commit/9d4ae9977388a6c3f065ddc655b016aa76e4ad01) the burst above completed 300 of 300 simulated deliveries with 100 moving riders. The client saw 300 distinct accepted orders, no duplicate successes, a peak of two active orders per rider, and zero 5xx or network failures across 9,313 measured requests. Two intentional conflicts returned 409. The SSE request was measured separately.
+Fetch the first menu item and generate one key per checkout. For a retry, reuse the existing key and payload.
 
-| Measured from the READY response | Median | 95th percentile |
+```sh
+ITEM_ID=$(curl -fsS "$BASE/api/restaurants/$RESTAURANT_ID/menu" | jq -er '.items[0].id')
+KEY=$(node -p "require('node:crypto').randomUUID()")
+BODY=$(jq -nc --arg kitchen "$RESTAURANT_ID" --arg item "$ITEM_ID" \
+  '{restaurant_id:$kitchen, items:[{menu_item_id:$item, quantity:1}], dropoff:{lat:12.98,lng:77.65}}')
+ORDER=$(curl -fsS "$BASE/api/orders" \
+  -H "Authorization: Bearer $CUSTOMER_TOKEN" \
+  -H "Idempotency-Key: $KEY" \
+  -H 'Content-Type: application/json' -d "$BODY")
+ORDER_ID=$(printf '%s' "$ORDER" | jq -er '.id')
+printf '%s' "$ORDER" | jq '{id, status, total, payment_status}'
+```
+
+The initial response includes `status: PLACED`, `payment_status: PENDING` and the server-calculated `total`. A matching retry returns the original `201` response. Reusing the key for a different checkout returns `409 IDEMPOTENCY_KEY_REUSED`.
+
+On the evaluation deployment, the owning customer can call `POST /api/eval/orders/:id/pay`. The server signs a mock event and sends it through the same [payment webhook](#payment-webhook) as the automated tests.
+
+```sh
+curl -fsS -X POST "$BASE/api/eval/orders/$ORDER_ID/pay" \
+  -H "Authorization: Bearer $CUSTOMER_TOKEN"
+```
+
+### Prepare, dispatch and track
+
+Use the IDs and role tokens above with [Swagger UI](https://tomato-live-om.onrender.com/docs/) or your API client. For a scripted run through delivery, skip manual setup and use the [live check](#verify-the-hosted-api).
+
+| Method and path | Caller | What to send or expect |
+| --- | --- | --- |
+| `POST /api/orders/:id/status` | Restaurant | Send `{"status":"ACCEPTED"}` after payment, then `{"status":"READY"}` when prepared. |
+| `POST /api/riders/:id/location` | Rider | Send `{"lat":12.97,"lng":77.64}` every five seconds. Start before marking the order ready. |
+| `GET /api/riders/:id/offers` | Rider | Returns `{"offers":[{"offer_id":"…","order_id":"…"}]}`. Add `?expiry=true` for the deadline. |
+| `POST /api/riders/:id/offers/:offerId/accept` | Rider | Send an empty request body. An expired offer returns `409 OFFER_EXPIRED`. |
+| `GET /api/orders/:id` | Authorized order participant or admin | Read status, total, history and the active rider, subject to role permissions. |
+| `GET /api/orders/:id/track` | Owning customer | Stream `order_status` and `rider_location` events. |
+| `GET /api/orders/:id/route` | Authorized order participant or admin | Get the delivery geometry. Add `?leg=pickup` for the assigned rider’s approach to the kitchen. |
+| `POST /api/orders/:id/status` | Assigned rider | Send `{"status":"PICKED_UP"}` and later `{"status":"DELIVERED"}`. |
+| `POST /api/support/ask` | Owning customer | Send `{"order_id":"<uuid>","question":"Why is it late?"}` to get an answer, facts, tool calls and delay evidence. |
+
+Run this in the original shell after payment. Use your API client to prepare the order and send rider coordinates while the stream is open. The stream closes on delivery or cancellation.
+
+```sh
+curl -N "$BASE/api/orders/$ORDER_ID/track" \
+  -H "Authorization: Bearer $CUSTOMER_TOKEN" \
+  -H 'Accept: text/event-stream'
+```
+
+Errors include an `error` object with `code`, `message` and `request_id`. Match the ID to the `X-Request-Id` response header when investigating a failure. A rate-limited request returns `429` with `Retry-After` in seconds.
+
+### Payment webhook
+
+`POST /api/payments/webhook` accepts the following event shape. Replace the example values with a unique event ID, an existing order ID and its exact total.
+
+```json
+{
+  "id": "evt-example-001",
+  "type": "payment.succeeded",
+  "data": { "order_id": "a2d5fb10-6037-46c2-af25-4df2a5909bab", "amount": 12500 }
+}
+```
+
+Send `X-Signature: t=<unix-seconds>,v1=<hex-digest>`. Compute the HMAC-SHA256 digest using `PAYMENT_WEBHOOK_SECRET` over the timestamp, a literal period and the **exact body bytes** sent. Changing whitespace after signing invalidates the signature. The default tolerance is 300 seconds. A duplicate event returns `409` without applying payment again. See the [working signer and replay check](server/scripts/check-live.js).
+
+### Admin access
+
+An operator with the matching database and JWT configuration can provision an expiring admin credential from `server/` using `npm run admin:provision -- --ttl 1800`. This creates an admin account and prints a token. Keep it private. The public evaluation hook cannot issue admin tokens.
+
+The [admin console](https://tomato-live-om.onrender.com/admin) uses `GET /api/admin/orders`, `GET /api/admin/orders/:id/dispatch-decisions` and `GET /api/admin/orders/:id/delay-evidence`.
+
+## Run from source
+
+Use Node.js 24, npm, PostgreSQL and Redis with GEO, Lua, Pub/Sub and BullMQ support. For a fresh checkout, install both packages and copy the example settings.
+
+```sh
+git clone https://github.com/upadhyayom1/Tomato.git
+cd Tomato
+npm ci --prefix client
+cd server
+npm ci
+cp .env.example .env
+```
+
+Edit the private `server/.env` created from [the server template](server/.env.example). Use separate development resources to keep fixtures out of the hosted database.
+
+| Setting | Purpose |
+| --- | --- |
+| `PORT`, `NODE_ENV` | The example uses port 3000 and development mode. The hosted service supplies its port. |
+| `DATABASE_URL` | Runtime PostgreSQL URL. Use Neon's pooled endpoint for the API and worker. |
+| `DIRECT_URL` | Direct connection to the same database for Prisma migrations. Keep it in the migration environment. |
+| `REDIS_URL` | Native Redis connection string. Production requires `rediss://`. BullMQ needs a Redis connection, so an Upstash REST token alone is insufficient. |
+| `JWT_SECRET` | Private random signing secret of at least 32 characters. Default token lifetime is 3,600 seconds. |
+| `PAYMENT_WEBHOOK_SECRET` | Shared with the mock provider. Use the evaluator's supplied value only on the evaluation service. |
+| `DB_POOL_MAX`, `WORKER_CONCURRENCY` | PostgreSQL connections per process and simultaneous jobs per worker. Each defaults to 5. |
+| `ENABLE_EVAL_ACTORS` | Set to `true` for the connected walkthrough and test payment helper. Defaults to `false`. |
+| `SURGE_ENABLED` | Set to `true` on the worker to expand the search radius during shortages. |
+| `GROQ_API_KEY`, `GROQ_MODEL` | Optional server-side language model. Support can answer from verified data without a key. |
+| `OSRM_BASE_URL` | Optional routing server override. The default public car routing service receives route coordinates. |
+
+Generate the Prisma client, apply migrations to the intended database and build the frontend. Run these commands from `server/`.
+
+```sh
+npm run db:generate
+npm run db:migrate
+npm run build --prefix ../client
+npm run combined
+```
+
+Open [the app](http://localhost:3000/) or [Swagger UI](http://localhost:3000/docs/) with the example port. The combined command starts the API and worker as separate processes. For watch mode, run `npm run dev` and `npm run worker:dev` in separate terminals in `server/`, plus `npm run dev` in `client/`. Vite proxies `/api` to port 3000 by default.
+
+The [client settings](client/.env.example) default to `VITE_API_BASE_URL=/api` and `VITE_DEMO_MODE=false`. Anything prefixed with `VITE_` can reach the browser. Keep all credentials on the server.
+
+## Verify the hosted API
+
+From `server/`, set the matching webhook secret in the ignored `.env`. Each run writes persistent synthetic data. Let previous test riders go offline for at least 60 seconds between runs in the same area.
+
+```sh
+BASE=https://tomato-live-om.onrender.com
+node --env-file=.env scripts/check-live.js "$BASE"
+```
+
+The [live check](server/scripts/check-live.js) creates a paid order, rejects unauthorized access and forged or repeated payments, races four accepts, checks two ETA values and verifies delivery. Expect one successful accept, three conflicts and a final `PASS` line.
+
+For load testing, use a dedicated evaluation deployment with enough database and Redis quota. Run one profile at a time.
+
+```sh
+npm run simulate -- --url "$BASE" --profile default
+npm run simulate -- --url "$BASE" --profile burst --poll-ms 2000 --max-drain-ms 90000
+```
+
+The [simulator](server/scripts/simulator/engine.js) sends 200 orders with 100 moving riders by default. The burst profile schedules 300 orders over 120 seconds. GPS runs on a separate five-second timer. For isolated development tests, `npm run test:races` runs the [dispatch race suite](server/tests/integration/dispatch-races-pg.test.js). The backend integration suite uses temporary services and requires PostgreSQL command-line tools and `redis-server` on `PATH`. Run `npm test` from the relevant package for its full suite.
+
+### Hosted benchmark
+
+On 27 December 2026 IST, [server revision 9d4ae99](https://github.com/upadhyayom1/Tomato/commit/9d4ae9977388a6c3f065ddc655b016aa76e4ad01) completed **300 of 300 simulated deliveries** with 100 moving riders. The client observed 300 distinct assignments, no duplicates, a maximum of two active orders per rider, and zero network or HTTP 5xx errors across 9,313 measured requests. Two deliberate conflicts returned `409`. SSE was measured separately.
+
+| Time from the READY response | Median | 95th percentile |
 | --- | ---: | ---: |
-| First offer seen by the rider | 2.97 s | 4.73 s |
+| First offer seen by a rider | 2.97 s | 4.73 s |
 | Simulated delivery confirmed | 5.75 s | 7.94 s |
 
-The 120-second arrival window took 127.07 seconds including setup and the last READY response. Remaining deliveries took another 4.84 seconds. These are client measurements with short simulated pickup and delivery delays. They include network time and polling. This run measures one workload and cannot establish long-term uptime.
+Setup through the final READY response took 127.07 seconds. Remaining deliveries finished in another 4.84 seconds. These figures include network and polling delays with accelerated pickup and delivery. The test measures this workload only. Daily throughput and uptime require longer observation.
 
-## Frontend
+## Deployment and monitoring
 
-From the repository root, run the client independently.
+The hosted [Render service](https://tomato-live-om.onrender.com/) serves `client/dist` and starts both Node.js processes through [combined.js](server/src/combined.js). Build the client, install server dependencies, generate Prisma and run migrations before starting a compatible release. Set `NODE_ENV=production` and configure `TRUST_PROXY` for the actual proxy chain. Disable evaluation hooks and replace the test webhook secret before handling real orders.
 
-```sh
-cd client
-npm ci
-npm run dev
-```
+- [Health](https://tomato-live-om.onrender.com/health) checks whether the HTTP process responds.
+- [Readiness](https://tomato-live-om.onrender.com/ready) checks PostgreSQL and Redis. Worker progress requires a separate delivery check.
+- [GitHub Actions](https://github.com/upadhyayom1/Tomato/actions/workflows/readiness.yml) schedules a readiness check every five minutes with one retry. Scheduled jobs can be delayed and the free instance may sleep.
 
-[Open the hosted app](https://tomato-live-om.onrender.com/) · [API reference](https://tomato-live-om.onrender.com/docs) · [Hosted checks](#hosted-checks)
-
-The default screen creates evaluation accounts and persists orders through Express.
-Switch roles in one tab to pay, prepare, accept and deliver. The admin console requires a private admin JWT.
-React and TypeScript render the storefront and role dashboards. Leaflet displays OpenStreetMap tiles.
-The connected map requests `GET /api/orders/:id/route` for a street route. With `?leg=pickup` it routes from the assigned rider’s fresh GPS position to the kitchen while READY. The server sends the relevant rider, pickup or drop-off coordinates to the [FOSSGIS OSRM service](https://routing.openstreetmap.de/about.html) using its car profile. Use fictional locations for evaluation. The single-instance cache holds up to 200 routes for an hour, and routing requests are limited to one per 1.1 seconds. Configure OSRM_BASE_URL for a dedicated routing server at scale. A dashed line indicates an unavailable route. The simulated rider holds position while routing loads, rides to pickup over 20–45 seconds, then waits for confirmation. The restaurant uses pickup_eta_seconds from tracking until pickup and the customer ETA afterward. The 90-second delivery simulation runs faster than the speed used for real-world ETA. After pickup the last delivery stop uses remaining road distance for ETA when near the route. Multiple pending stops use the existing batching estimate. Simulated GPS travels through the real tracking stream.
-The UI requests the extended test menu via `/api/eval/actors?menu=storefront` and server deadlines via `/api/riders/:id/offers?expiry=true`. Both are opt-in.
-Set `VITE_API_BASE_URL=/api` and `VITE_DEMO_MODE=false` for a same-origin evaluation build. Live sessions are tab-scoped and admin credentials stay in memory.
-Open `/?preview` for the separate sample tour with browser-local orders.
-
-Vite proxies /api to http://localhost:3000 by default. Set TOMATO_API_URL to point it at the evaluation service.
-Run `npm test` and `npm run build` in client/. The combined service serves client/dist and runs the API and worker with `cd server && node src/combined.js`.
-
-## Backend setup
-
-Run all backend commands from `server/`. Set the working directory for both the API and worker deployments to `server/`.
-
-```sh
-cd server
-```
-
-Copy `.env.example` to `.env` and fill in `DATABASE_URL`, `DIRECT_URL` (for migrations), and `REDIS_URL`.
-
-```sh
-npm ci
-npm run db:generate
-npm test
-npm start
-```
-
-Run the worker in a second terminal:
-
-```sh
-npm run worker
-```
-
-Use `npm run dev` and `npm run worker:dev` for watch mode. In production (`NODE_ENV=production`), `REDIS_URL` must use `rediss://` (TLS 1.2+ with certificate verification enabled).
-
-## Environment variables
-
-- `PORT`: HTTP port for the API (`1`–`65535`).
-- `NODE_ENV`: `development` (default), `test`, or `production`.
-- `DATABASE_URL`: PostgreSQL connection string (Neon pooled URL at runtime).
-- `DIRECT_URL`: Direct PostgreSQL connection string used only by Prisma CLI migrations (`npm run db:migrate`).
-- `REDIS_URL`: Native Redis protocol URL (`redis://` locally, `rediss://` in production). A REST-only token is insufficient for BullMQ.
-- `DB_POOL_MAX`: Optional `pg.Pool` max connections per process (default `5`, range `1`–`50`).
-- `WORKER_CONCURRENCY`: Optional BullMQ worker concurrency (default `5`, range `1`–`100`).
-- `JWT_SECRET`: Secret used to sign and verify HS256 JWTs (minimum 32 characters).
-- `JWT_ISSUER`: Optional JWT `iss` claim (default `tomato-live`).
-- `JWT_AUDIENCE`: Optional JWT `aud` claim (default `tomato-live-api`).
-- `JWT_TTL_SECONDS`: Optional JWT lifetime in seconds (default `3600`, range `60`–`86400`).
-- `PAYMENT_WEBHOOK_SECRET`: Shared HMAC-SHA256 secret used to verify `POST /api/payments/webhook`.
-- `PAYMENT_WEBHOOK_TOLERANCE_SECONDS`: Optional webhook signature freshness window in seconds (default `300`, range `30`–`3600`).
-- `ENABLE_EVAL_ACTORS`: `true` or `false` (default `false`). Must be `true` only on evaluation deployments to mount `POST /api/eval/actors`.
-- `SURGE_ENABLED`: `true` or `false` (default `false`). Enables surge-aware search radius expansion in the dispatch worker.
-- `TRUST_PROXY`: Explicit Express `trust proxy` configuration for IP-scoped rate limiting (`false` default, integer hop count `0`–`10`, `loopback`, `linklocal`, or `uniquelocal`). Bare `true` is rejected.
-
-## Evaluation actors and menu discovery
-
-When `ENABLE_EVAL_ACTORS=true`, `POST /api/eval/actors` creates independent riders, nearby restaurants (with seeded menu items), and customers, returning exact shapes `{ riders: [{ id, token, capacity }], restaurants: [{ id, token }], customers: [{ id, token }] }`. It never mints admin tokens and never inserts riders into Redis GEO—riders must send a real location ping to become available. When disabled, the route is not mounted (`404 NOT_FOUND`).
-
-```sh
-curl -X POST http://localhost:3000/api/eval/actors \
-  -H 'Content-Type: application/json' \
-  -d '{"riders":1,"restaurants":1,"customers":1,"near":{"lat":28.61,"lng":77.21},"rider_capacity":2}'
-```
-
-Discover seeded menu item IDs and server-owned prices (currency `INR`, integer minor units / paise) via `GET /api/restaurants/:id/menu`.
-
-## Orders
-
-- `POST /api/orders` (customer JWT + required `Idempotency-Key` header, 1–255 chars): computes totals from database menu prices (never trusting client prices), combines duplicate menu lines, rejects mixed restaurants and `Int` overflow, and atomically writes `Order` (`PLACED`), `OrderItem` price snapshots, initial `StatusChange`, `Payment` (`PENDING`), and `IdempotencyRecord` (scoped per customer/key with a SHA-256 fingerprint of normalized intent). Matching retries return the saved `201` creation response with `Idempotency-Replayed: true` even after status or menu price changes; conflicting payloads return `409 IDEMPOTENCY_KEY_REUSED`. Concurrent duplicates are resolved by the `(customerId, key)` primary key after rolling back the losing transaction.
-- `GET /api/orders/:id` (owning customer, owning restaurant, actively assigned rider, or admin): scopes the database query by actor identity, returns `403` for unauthorized access to an existing order or `404` when absent, and restricts fields by role (`customer_id` is admin-only; `payment_status` is hidden from riders).
-- `POST /api/orders/:id/status`: locks `Order` (`FOR UPDATE`), checks ownership/assignment and explicit transition rules, writes `StatusChange` and an `OutboxEvent` (`ORDER_READY` for `READY`, `ORDER_STATUS_CHANGED` otherwise) in the same transaction with no synchronous dispatch.
-  - `PLACED → ACCEPTED`: owning restaurant only, requires `Payment.status = SUCCEEDED` (`409 PAYMENT_REQUIRED` if unpaid).
-  - `ACCEPTED → READY`: owning restaurant only.
-  - `READY → PICKED_UP → DELIVERED`: actively assigned rider only.
-  - Cancellation: customer while `PLACED`; owning restaurant while `PLACED` or `ACCEPTED`; admin while `PLACED`, `ACCEPTED`, or `READY`. `DELIVERED` and `CANCELLED` are terminal.
-
-## Payment webhooks
-
-`POST /api/payments/webhook` reads exact raw `application/json` bytes before global JSON parsing and verifies `X-Signature: t=<unix seconds>,v1=<hex>` using `HMAC-SHA256(PAYMENT_WEBHOOK_SECRET, "${t}.${rawBody}")` with equal-length timing-safe comparison and a `±300s` default freshness window (`PAYMENT_WEBHOOK_TOLERANCE_SECONDS`).
-
-For valid `payment.succeeded` events, it locks `Order` then `Payment`, rejects mismatched amounts (`400 PAYMENT_AMOUNT_MISMATCH`), duplicate event IDs (`409 DUPLICATE_PAYMENT_EVENT`), already-succeeded payments (`409 PAYMENT_ALREADY_SUCCEEDED`), and non-`PLACED` orders (`409 ORDER_NOT_PAYABLE`). Recording the event and marking `Payment.status = SUCCEEDED` happen atomically while leaving `Order.status` as `PLACED`.
-
-## Live rider locations
-
-- `POST /api/riders/:id/location` (same rider JWT): validates `lat` within Redis GEO Web Mercator bounds (`[-85.05112878, 85.05112878]`) and `lng` within `[-180, 180]`, then runs an atomic Lua script updating `riders:{city}:geo` (`GEOADD` in `lng, lat` order), `riders:{city}:seen` (`ZADD` server time in ms), and publishing to `riders:{city}:updates`.
-- Online freshness is strictly `< 60s` (`ageMs < 60_000`). Candidate searches (`GEOSEARCH ... ASC`) always recheck last-seen scores in batch and break equal distances deterministically by `riderId`.
-- The worker runs an atomic stale-cleanup Lua script every 15 seconds that rechecks each rider's `seen` score before removing from both sets, so concurrent fresh pings are never evicted. Redis outages return `503 REDIS_UNAVAILABLE`.
-
-## Reliable dispatch queue
-
-- The worker runs an outbox relay (`ORDER_READY`, `OFFER_EXPIRE`) that claims due unpublished rows using `FOR UPDATE SKIP LOCKED` with recoverable PostgreSQL leases, enqueues to BullMQ with the outbox event UUID as the stable `jobId` outside the database transaction, marks published only if the lease is still current, and applies backoff on publish failure.
-- Every dispatch job rechecks current database state (skipping cancelled, non-`READY`, already-assigned, or live-offer orders), making duplicate deliveries safe even after Redis eviction or crashes between enqueue and acknowledgement.
-- A periodic reconciler expires overdue `PENDING` offers under the global lock order (`Order → Rider → Offer`), releases `reserved` exactly once, and re-enqueues stranded `READY` orders after a cooldown window.
-- Candidate selection searches `riders:{city}:geo` nearest-first within a configurable radius (`5000m` default), filters stale (`>= 60s`) and already-attempted riders for the round, batches capacity queries from PostgreSQL, expands the page past ineligible closer riders, breaks distance ties deterministically by `riderId`, and schedules bounded `ORDER_READY` retries (`5, 10, 20, 30, 60s`) via the outbox when no candidate qualifies.
-- Offer creation locks `Order` then candidate `Rider` (`FOR UPDATE`), rechecks `READY`, no active assignment, no pending offer, and free capacity, increments `Rider.reserved`, inserts a `PENDING` `Offer` with a fresh 30-second PostgreSQL `clock_timestamp()` deadline, and writes a durable `OFFER_EXPIRE` outbox row at `availableAt = expiresAt` in the same transaction. On rider contention, the worker releases locks and tries the next candidate. Riders inspect unexpired pending offers via `GET /api/riders/:id/offers` (`{ offers: [{ offer_id, order_id }] }`).
-- `POST /api/riders/:id/offers/:offerId/accept` locks `Order → Rider → Offer`, validates ownership, `PENDING`, `READY`, and `expiresAt > clock_timestamp()` (equality is expired → `409 OFFER_EXPIRED`), atomically converts `reserved - 1, active + 1`, inserts `Assignment`, keeps the order `READY` until pickup, and writes an `ORDER_ASSIGNED` outbox event. Delivery (`DELIVERED`) and cancellation (`CANCELLED`) release active assignments or pending reservations exactly once.
-- Offer expiry propagates `round` and `excluded_rider_ids` from the durable `OFFER_EXPIRE` outbox event into the redispatch `ORDER_READY` event, resets to the next round after exhaustion and backoff (up to `maxRounds`), and skips harmlessly if the offer was already accepted or cancelled.
-
-## Two-order route batching
-
-- Riders with `capacity >= 2` can carry up to two active orders on one planned route (`Route` and `RouteStop` models with `PICKUP` / `DROPOFF` sequence constraints). Capacity-1 riders never batch.
-- During both offer creation and lock-held offer acceptance, `planBatchRoute` evaluates all pickup-before-dropoff permutations (respecting any already-completed pickup stops) against two bounds: pickup proximity (`maxPickupDistanceMeters = 1500`) and added ETA detour (`maxDetourSeconds = 300`) enforced for **both** orders. If the second order violates compatibility under lock at accept time, acceptance returns `409 ROUTE_INCOMPATIBLE`.
-- Marking an order `PICKED_UP` or `DELIVERED` completes its corresponding route stop; `CANCELLED` removes its incomplete stops cleanly. Per-order SSE ETAs walk only the caller's own remaining stops without exposing sibling orders.
-
-## Surge-aware assignment
-
-- Enabled by `SURGE_ENABLED=true` on the worker (default `false`). Pickup demand is grouped into `0.02°` grid cells (`waiting READY` orders with no active assignment and no live `PENDING` offer divided by fresh online available rider slots within the `5000m` base radius). Zero supply with waiting orders is tracked explicitly (`ratio: null, zeroSupply: true`).
-- Hysteresis state persists per cell in Redis (`surge:{city}:area:{latCell}:{lngCell}`): enters surge at `ratio >= 2.0` or zero supply, holds until `ratio < 1.3`, expands in bounded stages (`[5000, 7500, 10000]`, hard cap `10000m`), and logs safe scalar metrics (`dispatch.surge_evaluated`). Nearest-first ordering, freshness (`< 60s`), exclusions, and capacity checks remain strictly enforced.
-
-## Distributed rate limiting
-
-- Atomic Redis fixed-window Lua counters (`INCR` + `PEXPIRE` on first hit) enforce shared quotas across all API instances. Authenticated routes are keyed by `actor.id`; public routes (`POST /api/eval/actors`, `GET /api/restaurants/:id/menu`, `POST /api/payments/webhook`) are keyed by `req.ip` using explicit `TRUST_PROXY` configuration.
-- Exceeding a quota returns `429 RATE_LIMITED` in the standard error envelope with `Retry-After`, `X-RateLimit-Limit`, and `X-RateLimit-Remaining` headers.
-- Default per-minute budgets: `eval.actors` `30/min` (fail-closed → `503 REDIS_UNAVAILABLE`), `payments.webhook` `600/min` (fail-open), `catalog.menu` `600/min` (fail-open), `orders.create` `120/min` (fail-open), `orders.read` `300/min` (fail-open), `orders.status` `300/min` (fail-open), `orders.track` `30/min` (fail-open), `riders.location` `60/min` (fail-open), `riders.offers` `600/min` (fail-open), `riders.accept` `120/min` (fail-open), `support.ask` `60/min` (fail-open), and `admin.ops` `120/min` (fail-open). Fail-open routes emit a `rate_limit.unavailable` warning so transient Redis hiccups do not drop live deliveries or webhooks.
-
-## Explainable dispatch decisions
-
-- Each worker dispatch search persists one compact `DispatchDecision` row containing `round`, `retryAttempt`, `radiusMeters`, candidate filter counts (`nearbyCount`, `staleCount`, `fullCount`, `excludedCount`, `batchRejectedCount`), surge flags (`surgeActive`, `surgeRatio`, `surgeZeroSupply`), `selectedRiderId`, `selectedDistanceMeters`, `batchDetourSeconds`, `outcome`, and `reason`—never full location trails.
-- Admins inspect the ordered timeline via `GET /api/admin/orders/:id/dispatch-decisions`. Customer support (`POST /api/support/ask`) receives only safe aggregate counts (`decision_summary`) with no rider IDs or coordinates, and `classifyDelayEvidence` incorporates `NO_ELIGIBLE_RIDERS` decision rows to distinguish rider shortages from expired unanswered offers.
-
-## Customer SSE tracking and ETA
-
-- `GET /api/orders/:id/track` (owning customer JWT only via `Authorization: Bearer`): validates ownership before sending SSE headers (`X-Accel-Buffering: no`, `Cache-Control: no-cache, no-transform`), subscribes to Redis Pub/Sub (`orders:{city}:updates` and `riders:{city}:updates`) **before** loading the authoritative PostgreSQL + Redis snapshot, buffers intervening events, discards stale observations (`observed_at_ms <= lastObservedAtMs`), emits `order_status` and `rider_location` (with route-aware Haversine ETA, `roadMultiplier = 1.2`, `speed = 4 m/s`), sends heartbeat comments, cleans up listeners on disconnect, and stops sharing coordinates + closes once the order reaches `DELIVERED` or `CANCELLED`.
-
-```sh
-curl -N -H "Authorization: Bearer $CUSTOMER_JWT" \
-  http://localhost:3000/api/orders/$ORDER_ID/track
-```
-
-## Grounded support and delay classification
-
-- `POST /api/support/ask` (owning customer JWT): binds three zero-arg read-only tools (`getOrderState`, `getDispatchHistory`, `getEta`) to the verified `(actor, order_id)` scope so neither prompts nor models can cross customers, mutate state, or invent ETAs. A local nearest-neighbour text classifier selects status, delay or ETA from example questions. Only the tool results supply answer facts. With GROQ_API_KEY set on the server, Groq composes answers by selecting and ordering verified sentences. Only the question and those sentence options go to Groq. The API rejects any new factual wording and falls back to the local classifier. GROQ_MODEL defaults to openai/gpt-oss-20b. Before assignment, travel_after_pickup_seconds estimates only the pickup-to-drop-off leg. A fresh assigned rider ping enables eta_seconds. Candidate rider IDs are never exposed to customers.
-- `GET /api/admin/orders/:id/delay-evidence` (admin JWT): returns deterministic delay classifications (`RESTAURANT_DELAY`, `RIDER_SHORTAGE`, `OFFER_TIMEOUT`, `RIDER_OFFLINE`, `PICKUP_DELAY`, `DELIVERY_DELAY`, or `UNKNOWN`) with supporting signals and documented thresholds (`prep=900s`, `pickup=600s`, `delivery=1800s`, `rider_stale=60s`).
-
-## Load simulator (G2 checkpoint)
-
-Run the end-to-end public API simulator against a local or deployed server (with `ENABLE_EVAL_ACTORS=true` and `PAYMENT_WEBHOOK_SECRET` set):
-
-```sh
-npm run simulate -- --url http://127.0.0.1:3000 --profile default
-npm run simulate -- --url http://127.0.0.1:3000 --profile burst
-```
-
-`default` sends 200 orders with 100 moving riders (capacity 2); `burst` spreads 300 orders over 120 seconds. Output reports arrival time separately from drain time, time-to-first-offer p50/p95, completion p50/p95, SSE latency, retries, failures, and M1–M7 contract checks.
-
-## Authentication and admin provisioning
-
-Protected routes require `Authorization: Bearer <token>`. Verification enforces `HS256`, expiry, `iss`, `aud`, UUID `sub`, and a valid `role` (`CUSTOMER`, `RESTAURANT`, `RIDER`, or `ADMIN`). Both authentication (`401`) and authorization (`403`) failures use the shared error envelope and log once through `log.requestError` without disclosing token values.
-
-No public endpoint mints admin tokens. Provision an admin user and expiring JWT privately:
-
-```sh
-npm run admin:provision
-npm run admin:provision -- --ttl 3600
-```
-
-## Endpoints
-
-- [GET /health](http://localhost:3000/health) checks HTTP process liveness only.
-- [GET /ready](http://localhost:3000/ready) checks PostgreSQL and Redis connectivity. Returns `200` when both are reachable or `503` with per-dependency status (`ok`, `down`, or `unconfigured`) and the shared error envelope.
-- [Swagger UI](http://localhost:3000/docs) documents implemented endpoints.
-- [OpenAPI JSON](http://localhost:3000/openapi.json) exposes the contract.
-
-Every response includes `X-Request-Id`. API errors include the same ID in
-`{"error":{"code":"NOT_FOUND","message":"Route not found","request_id":"…"}}`.
-
-The Express app factory (`createApp` in `src/app.js`) is separate from `src/server.js` so integration tests can exercise routes and middleware without opening production connections.
-
-## Worker and queue verification
-
-Dedicated ioredis connections isolate each workload role:
-
-- `command`: bounded retries (`maxRetriesPerRequest: 2`, `enableOfflineQueue: false`, `commandTimeout: 2000`) for API commands and readiness probes.
-- `queue`: bounded retries (`maxRetriesPerRequest: 2`, `enableOfflineQueue: false`, `commandTimeout: 3000`) for BullMQ producers.
-- `worker`: blocking-safe (`maxRetriesPerRequest: null`, `enableOfflineQueue: true`) for BullMQ workers and `QueueEvents`.
-- `subscriber`: dedicated Pub/Sub connection (`maxRetriesPerRequest: null`).
-
-The Redis deployment backing BullMQ should use `maxmemory-policy noeviction`. The worker verifies this at startup when `CONFIG GET` is permitted and warns safely if eviction is enabled or unverified.
-
-With the worker running (or stopped to test delayed recovery):
-
-```sh
-npm run queue:test-job -- --wait
-npm run queue:test-job -- --delay 5000
-```
-
-Both `src/server.js` and `src/worker.js` handle `SIGTERM` and `SIGINT` with a single-flight graceful shutdown: stop accepting new HTTP requests or jobs, drain in-flight work (10s timeout), then close Redis clients and the Prisma/PostgreSQL pool.
-
-## Logging
-
-Use `src/logger.js` once at the boundary handling a failure. Throw errors from services and let the Express error middleware (`log.requestError`) or BullMQ worker boundary (`log.workerError`) log them. JSON lines go to stdout for `info` and stderr for `warn` and `error`.
-
-Allowed structured fields are fixed: `time`, `level`, `event`, `code`, `request_id`, `status`, `method`, `port`, `dependency`, `role`, `queue`, `job_id`, `attempt`, `duration_ms`, `signal`, `concurrency`, `policy`, `radius_m`, `surge_active`, `waiting_orders`, `available_slots`, `route`, `connections`, `waiting_clients`, and `limit`. Runtime error codes are mapped through an explicit allowlist (`classifyErrorCode`) so raw exceptions, URLs, credentials, bodies, tokens, and headers never enter logs.
-
-## Hosted database and dispatch performance
-
-The API and worker each own a bounded PostgreSQL pool. The hosted service uses `DB_POOL_MAX=12` per process and `WORKER_CONCURRENCY=6`. Prisma manages the schema, migrations and model queries. A Prisma client extension executes parameterized SQL templates directly on the same pg pool for high-frequency operations. Each write transaction keeps one checked-out connection through commit or rollback. Failed rollbacks discard the connection.
-
-The API groups concurrent offer polls for up to 30 ms and separates results by authenticated rider. A Redis script reads distances, coordinates and freshness together. The worker overlaps the base-radius search with surge evaluation and repeats the search when the radius changes. Every reservation still checks the order and capacity under locks. During bursts the relay looks for due work every 250 ms, with up to four independent publications at a time.
-
-## Data model
-
-A user owns a customer, restaurant or rider profile. Admins need no profile.
-A customer places orders with one restaurant. Each order has price snapshots,
-status history, a payment with provider events and a creation retry record.
-An order can receive successive rider offers. An accepted offer connects the
-order and rider to an assignment. Outbox events belong to the order and are
-written in the same transaction as the business change.
-
-## Database checks
-
-Run `npm run db:validate` and `npm run db:generate` after schema changes.
-Run `npm run test:db` on macOS or Linux with `initdb`, `pg_ctl` and `psql` on `PATH`.
-It creates a temporary PostgreSQL cluster, applies the migration, exercises
-constraints, rolls back the fixtures and stops the cluster. No Neon account is
-needed for these tests. For deployment, use the direct Neon URL in `DIRECT_URL`
-for `npm run db:migrate` and reserve the pooled `DATABASE_URL` for runtime.
-
-Amounts are integer minor units. The SQL migration adds checks and partial
-unique indexes. Review future migrations for these guards. The capacity check
-bounds rider counters. Dispatch transactions must still update counters and
-offer or assignment rows together under locks to keep them synchronized.
-
-## Architecture and limitations
-
-- **Consistency & locks**: Every mutation acquires PostgreSQL row locks in global order (`Order → Rider → Offer`, or `Order → Payment`) and compares offer deadlines against `clock_timestamp()`, never process clocks or `now()`.
-- **Outbox & idempotency**: State changes, order creation idempotency records, and dispatch triggers (`ORDER_READY`, `OFFER_EXPIRE`) commit atomically in PostgreSQL; BullMQ relays run outside transactions with stable UUID job IDs and reconciler recovery.
-- **Limitations** — The map uses road geometry when available. The ETA can use remaining road distance after pickup and otherwise estimates distance from coordinates and a road multiplier. There is no live traffic feed. Support selects verified statements with Groq when configured and falls back to local intent matching. Two-order route batching and surge radius expansion operate per pickup area using Redis GEO and PostgreSQL state; run migrations privately with `DIRECT_URL`. Runtime settings include `DATABASE_URL`, `REDIS_URL` (`rediss://` in production), `JWT_SECRET`, `PAYMENT_WEBHOOK_SECRET`, and `ENABLE_EVAL_ACTORS` (on evaluation hosts only) with both API and worker deployed on the same Git revision.
-
-## Earlier local results before the hosted performance changes
-
-- `cd server && npm run db:validate && npm run db:generate && npm run test:db && npm test`: **36 test files / 110 tests passed** (9.32s) across all 3 migrations (`202612210001_initial`, `202612220001_batch_routes`, `202612220002_dispatch_decisions`).
-- `cd client && npm test && npm run build`: **6 / 6 tests passed**, Vite production bundle built cleanly.
-- Embedded G2 simulator checkpoint (`simulator-pg.test.js`, 24 orders, 6 capacity-2 riders, distributed rate limiting enabled): `completed=24`, `failed=0`, `remaining=0`, `peak_observed_active=12`, `arrival_ms=662`, `drain_ms=5486`, `sse_first_event_ms=49.1`, `time_to_first_offer_ms` p50 `293` / p95 `5345`, `completion_ms` p50 `480` / p95 `5501`, all M1–M7 checks `true`.
-- The hosted evaluation uses Neon and Upstash over TLS. See [hosted checks](#hosted-checks) for the current live test procedure.
+See [architecture.md](architecture.md) for the workflow diagram, dispatch trade-offs, failure recovery and source links.
