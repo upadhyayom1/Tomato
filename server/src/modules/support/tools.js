@@ -1,7 +1,9 @@
 import { summarizeDispatchDecisions } from '../dispatch/decisions.js';
 import { DEFAULT_CITY } from '../riders/keys.js';
 import { getRiderLocation } from '../riders/locationIndex.js';
-import { calculateOrderEta } from '../tracking/eta.js';
+import { computePerOrderRouteEtas } from '../dispatch/batching.js';
+import { loadPendingRouteStopsForOrder } from '../dispatch/routeRepository.js';
+import { calculateOrderEta, haversineDistanceMeters, estimateEtaSecondsFromDistance } from '../tracking/eta.js';
 import { DEFAULT_DELAY_THRESHOLDS, classifyDelayEvidence } from './delays.js';
 
 // All tools are closed over the verified (actor, orderId) scope so no caller or LLM can switch targets.
@@ -126,13 +128,18 @@ export function createSupportTools({
 
     const activeOffer = order.offers.find(o => o.assignment && o.assignment.releasedAt === null) ?? null;
     if (!activeOffer) {
-      return calculateOrderEta({
+      const result = calculateOrderEta({
         orderStatus: order.status,
         pickup: order.restaurant,
         dropoff: { lat: order.dropLat, lng: order.dropLng },
         riderLocation: null,
         nowMs,
       });
+      if (['PLACED', 'ACCEPTED', 'READY'].includes(order.status)) {
+        const distance = haversineDistanceMeters(order.restaurant, { lat: order.dropLat, lng: order.dropLng });
+        result.travel_seconds = estimateEtaSecondsFromDistance(distance);
+      }
+      return result;
     }
 
     if (!redis) {
@@ -166,13 +173,21 @@ export function createSupportTools({
       };
     }
 
-    return calculateOrderEta({
+    const eta = calculateOrderEta({
       orderStatus: order.status,
       pickup: order.restaurant,
       dropoff: { lat: order.dropLat, lng: order.dropLng },
       riderLocation: cachedLocation,
       nowMs,
     });
+    if (eta.available && cachedLocation) {
+      const route = await loadPendingRouteStopsForOrder(prisma, orderId).catch(() => null);
+      if (route?.stops.length && route.riderId === activeOffer.riderId) {
+        const times = computePerOrderRouteEtas({ riderLocation: cachedLocation, pendingStops: route.stops });
+        eta.eta_seconds = times[orderId] ?? eta.eta_seconds;
+      }
+    }
+    return eta;
   }
 
   async function getDelayEvidence() {

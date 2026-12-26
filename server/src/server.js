@@ -1,3 +1,4 @@
+import { createGroqClient } from './modules/support/groq.js';
 import { createApp } from './app.js';
 import { configErrorCode, readApiConfig } from './config/env.js';
 import { createDatabase } from './infrastructure/database/prisma.js';
@@ -70,6 +71,7 @@ function start() {
   });
 
   const app = createApp({
+    llmClient: createGroqClient(process.env.GROQ_API_KEY, process.env.GROQ_MODEL),
     readinessCheck: createReadinessCheck({ database, redis }),
     tokenService,
     prisma: database.prisma,

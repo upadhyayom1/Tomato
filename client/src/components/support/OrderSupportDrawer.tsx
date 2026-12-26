@@ -4,7 +4,7 @@ import type { Order, SupportMessage } from '../../types/domain';
 import { useAppStore } from '../../store/useAppStore';
 import { tomatoApi } from '../../services/api';
 import { Drawer, Button } from '../ui/Primitives';
-import { formatElapsedSince, getStatusLabel } from '../../utils/orderRules';
+import { deliveryTiming, formatElapsedSince, getStatusLabel } from '../../utils/orderRules';
 
 const SUGGESTED_QUESTIONS = [
   'Where is my order?',
@@ -89,10 +89,11 @@ export function OrderSupportDrawer({
             id: `asst-${Date.now()}`,
             sender: 'assistant',
             text: answer,
+            provider: res.source,
             timestamp: new Date().toISOString(),
             evidence: {
-              orderStatus: res.status || getStatusLabel(order.status),
-              etaMinutes: res.etaMinutes ?? order.etaMinutes,
+              orderStatus: res.facts.status,
+              etaMinutes: res.facts.eta_seconds == null ? null : Math.ceil(res.facts.eta_seconds / 60),
             },
           },
         ]);
@@ -138,11 +139,9 @@ export function OrderSupportDrawer({
             </span>
           </div>
           <div className="flex justify-between">
-            <span className="text-[#737373] dark:text-[#A3A3A3]">ETA</span>
+            <span className="text-[#737373] dark:text-[#A3A3A3]">{order.riderId ? 'ETA' : 'Timing'}</span>
             <span className="font-medium tabular-nums text-[#171717] dark:text-[#F5F5F5]">
-              {order.etaMinutes != null && order.etaMinutes > 0
-                ? `${order.etaMinutes} min`
-                : '—'}
+              {deliveryTiming(order)}
             </span>
           </div>
           {order.delayEvidence && (
@@ -188,7 +187,7 @@ export function OrderSupportDrawer({
                 <p>{m.text}</p>
                 {m.evidence && (
                   <p className="mt-2 pt-1.5 border-t border-[#EAEAEA] dark:border-[#353535] text-[11px] text-[#737373] dark:text-[#A3A3A3]">
-                    Grounded in order state
+                    {m.provider === 'groq' ? 'Groq · Verified order data' : 'Verified order data'}
                     {m.evidence.orderStatus ? ` · ${m.evidence.orderStatus}` : ''}
                     {m.evidence.etaMinutes != null ? ` · ETA ${m.evidence.etaMinutes} min` : ''}
                   </p>

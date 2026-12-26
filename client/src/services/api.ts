@@ -119,7 +119,7 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
  */
 export const tomatoApi = {
   askSupport: (orderId: string, question: string, token: string) =>
-    apiRequest<{ answer?: string; message?: string; status?: string; etaMinutes?: number }>(
+    apiRequest<{ answer?: string; message?: string; source: string; facts: {status: string; eta_seconds: number | null} }>(
       '/support/ask',
       {
         method: 'POST',

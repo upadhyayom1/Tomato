@@ -45,6 +45,7 @@ import {
   formatElapsedSince,
   formatINR,
   getAssignmentLabel,
+  deliveryTiming,
   getStatusLabel,
 } from '../../utils/orderRules';
 import type { LatLng, MenuItem } from '../../types/domain';
@@ -375,9 +376,7 @@ export function CustomerHomePage() {
                 </p>
                 <p className="text-xs text-[#737373] dark:text-[#A3A3A3] truncate">
                   {activeOrder.restaurantName}
-                  {activeOrder.etaMinutes != null && activeOrder.etaMinutes > 0
-                    ? ` · Arriving in ${activeOrder.etaMinutes} min`
-                    : ''}
+                  {" · " + deliveryTiming(activeOrder)}
                 </p>
               </div>
             </div>
@@ -1383,16 +1382,18 @@ export function CustomerTrackOrderPage() {
             <div className="space-y-1">
               <div className="flex items-baseline justify-between gap-2">
                 <h2 className="font-display text-[22px] font-semibold text-[#171717] dark:text-[#F5F5F5] tabular-nums">
-                  {order.status === 'DELIVERED'
-                    ? 'Delivered'
-                    : order.status === 'CANCELLED'
-                      ? 'Order cancelled'
-                      : order.etaMinutes != null && order.etaMinutes > 0
-                        ? `Arriving in ${order.etaMinutes} min`
-                        : getStatusLabel(order.status)}
+                  {deliveryTiming(order)}
                 </h2>
                 <PaymentStatusText status={order.paymentStatus} />
               </div>
+              {!order.riderId && ['PLACED','ACCEPTED','READY'].includes(order.status) && (
+                <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                  {order.status === 'PLACED'
+                    ? order.paymentStatus === 'PAID' ? 'Waiting for restaurant acceptance.' : 'Waiting for payment confirmation.'
+                    : order.status === 'ACCEPTED' ? 'The kitchen is preparing your food.' : 'Finding an available rider.'}
+                  {' '}Live ETA starts with the assigned rider’s GPS.
+                </p>
+              )}
               {order.riderLocation && (
                 <p className="text-xs text-[#737373] dark:text-[#A3A3A3] inline-flex items-center gap-1.5">
                   <Clock className="w-3.5 h-3.5" />

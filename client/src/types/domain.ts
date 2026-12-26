@@ -205,6 +205,7 @@ export interface SupportMessage {
   sender: 'user' | 'assistant';
   text: string;
   timestamp: string;
+  provider?: string;
   evidence?: {
     orderStatus?: string;
     paymentStatus?: string;

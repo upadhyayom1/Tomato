@@ -23,19 +23,49 @@ export function validateSupportAskInput(body) {
   return { orderId: parsed.data.order_id, question: parsed.data.question };
 }
 
-function renderAnswer(intent, order, eta, delay) {
-  if (order.status === 'DELIVERED' || order.status === 'CANCELLED') {
-    const status = 'Order status is ' + order.status + '.';
-    return intent === 'delay' ? status + ' ' + delay.summary : status;
+function answerOptions(order, eta, delay) {
+  const stages = {
+    PLACED: order.payment_status === 'SUCCEEDED'
+      ? 'Payment is confirmed. The restaurant still needs to accept your order.'
+      : 'Your order is placed. Payment confirmation is pending.',
+    ACCEPTED: 'The kitchen is preparing your food.',
+    READY: order.assigned
+      ? 'Your food is ready and a rider has been assigned for pickup.'
+      : 'Your food is ready, but no rider is currently assigned.',
+    PICKED_UP: 'Your rider picked up your food and is on the way.',
+    DELIVERED: 'Your order has been delivered.',
+    CANCELLED: 'Your order was cancelled.',
+  };
+  const options = { status: stages[order.status], evidence: delay.summary };
+  if (['CANCELLED', 'DELIVERED'].includes(order.status)) return options;
+  if (eta.available) {
+    const minutes = Math.ceil(eta.eta_seconds / 60);
+    options.timing = minutes <= 1 ? 'Your rider is almost there.' : 'Estimated arrival in about ' + minutes + ' minutes.';
+    options.detail = 'This estimate uses the latest rider location.';
+  } else if (eta.travel_seconds != null) {
+    const minutes = Math.max(1, Math.ceil(eta.travel_seconds / 60));
+    options.timing = 'Travel after pickup should take about ' + minutes + (minutes === 1 ? ' minute.' : ' minutes.');
+    options.detail = 'A live arrival estimate will appear once the assigned rider shares their location.';
+  } else {
+    options.timing = eta.reason === 'LOCATION_STALE'
+      ? 'The last rider update is over a minute old. The arrival estimate will refresh with the next GPS update.'
+      : 'Waiting for a fresh rider location to calculate arrival.';
   }
-  const assignment = order.assigned ? 'a rider is assigned' : 'no rider is currently assigned';
-  const status = 'Order status is ' + order.status + ' (' + assignment + ').';
-  const arrival = eta.available
-    ? 'Estimated arrival in ' + Math.ceil(eta.eta_seconds / 60) + ' minutes based on the latest rider ping.'
-    : 'ETA is currently unavailable (' + eta.reason + ').';
-  if (intent === 'delay') return delay.summary + ' ' + arrival;
-  if (intent === 'eta') return arrival + ' ' + status;
-  return status + ' ' + arrival;
+  return options;
+}
+
+function composeAnswer(intent, options, prediction) {
+  const required = [options.status, options.timing, intent === 'delay' && options.evidence].filter(Boolean);
+  if (prediction) {
+    const allowed = Object.values(options);
+    const sentences = [...new Set(prediction.sentences)];
+    if (!sentences.every(s => allowed.includes(s)) || !required.every(s => sentences.includes(s))) {
+      throw new Error('Unsupported answer');
+    }
+    return sentences.join(' ');
+  }
+  if (intent === 'eta' && options.timing) return [options.timing, options.status, options.detail].filter(Boolean).join(' ');
+  return required.join(' ');
 }
 
 export async function answerSupportQuestion({
@@ -81,6 +111,7 @@ export async function answerSupportQuestion({
     status: orderState.status,
     payment_status: orderState.payment_status,
     assigned: orderState.assigned,
+    travel_after_pickup_seconds: eta.travel_seconds ?? null,
     eta_available: eta.available,
     eta_seconds: eta.eta_seconds,
     eta_reason: eta.reason ?? null,
@@ -93,14 +124,14 @@ export async function answerSupportQuestion({
   let intent = classifyQuestion(question);
   let source = 'local_classifier';
 
-  // Providers may select a supported intent. Never echo model-generated claims.
-  if (llmClient && typeof llmClient.generate === 'function') {
+  const sentences = answerOptions(orderState, eta, delayEvidence);
+  let answer = composeAnswer(intent, sentences);
+  if (llmClient) {
     try {
-      const prediction = await llmClient.generate({ question, tools: support.tools, facts: verifiedFacts, delayEvidence });
-      if (['status', 'delay', 'eta'].includes(prediction)) {
-        intent = prediction;
-        source = 'model';
-      }
+      const prediction = await llmClient.generate({ question, sentences });
+      answer = composeAnswer(prediction.intent, sentences, prediction);
+      intent = prediction.intent;
+      source = 'groq';
     } catch (err) {
       source = 'fallback';
       log.warn('support.llm_fallback', {
@@ -114,7 +145,7 @@ export async function answerSupportQuestion({
     order_id: orderId,
     source,
     intent,
-    answer: renderAnswer(intent, orderState, eta, delayEvidence),
+    answer,
     facts: verifiedFacts,
     delay_evidence: {
       category: delayEvidence.category,

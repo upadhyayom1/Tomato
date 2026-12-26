@@ -236,3 +236,17 @@ export function generateIdempotencyKey(prefix = 'ord'): string {
   }
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
 }
+
+// Match the API's 1.2 road factor and 4 m/s speed. Preparation and
+// assignment time are unknown until the kitchen and rider respond.
+export function deliveryTiming(order: Order): string {
+  if (order.status === 'DELIVERED') return 'Delivered';
+  if (order.status === 'CANCELLED') return 'Order cancelled';
+  if (order.etaMinutes != null) {
+    return order.etaMinutes <= 1 ? 'Arriving soon' : 'Arriving in ' + order.etaMinutes + ' min';
+  }
+  if (order.riderId || order.status === 'PICKED_UP') return 'Waiting for rider GPS';
+  const meters = haversineMeters(order.restaurantLocation, order.customerLocation);
+  const minutes = Math.max(1, Math.ceil(Math.round(meters * 1.2 / 4) / 60));
+  return 'About ' + minutes + ' min after pickup';
+}

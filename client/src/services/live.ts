@@ -425,7 +425,15 @@ export async function startLive() {
         fail(e);
       });
   }, 5000);
-  window.setInterval(poll, 2400);
+  window.setInterval(() => {
+    for (const order of get().orders) {
+      const observed = order.riderLocation?.updatedAt;
+      if (active(order) && observed && Date.now() - Date.parse(observed) >= 60000) {
+        put({ ...order, riderLocation: null, etaMinutes: null });
+      }
+    }
+    void poll();
+  }, 2400);
   window.setInterval(() => {
     if (!locked) for (const o of get().orders.filter(active)) void refresh(o.id).catch(fail);
   }, 20000);
