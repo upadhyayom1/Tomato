@@ -1,3 +1,4 @@
+import { measureRoad } from '../../utils/road';
 import React, { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import { LocateFixed, Maximize2, Minimize2, Minus, Plus } from 'lucide-react';
@@ -96,7 +97,7 @@ export function DeliveryMap({
     });
 
     tileLayerRef.current = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      attribution: '&copy; OpenStreetMap contributors',
+      attribution: '<a href="https://www.openstreetmap.org/copyright">© OpenStreetMap</a> · OSRM · <a href="https://www.openstreetmap.org/fixthemap">Fix the map</a>',
       maxZoom: 19,
     }).addTo(map);
 
@@ -231,6 +232,8 @@ export function DeliveryMap({
     const map = mapRef.current;
     if (!map) return;
 
+    const frames = new Map<string, number>();
+    const street = routes.find(route => route.isRoadGeometry && route.points.length > 1);
     const currentIds = new Set(riders.map((r) => r.id));
     for (const [id, marker] of riderMarkersRef.current.entries()) {
       if (!currentIds.has(id)) {
@@ -254,8 +257,21 @@ export function DeliveryMap({
 
       const existing = riderMarkersRef.current.get(rider.id);
       if (existing) {
-        existing.setLatLng([rider.location.lat, rider.location.lng]);
         existing.setIcon(icon);
+        const road = street && isSelected ? measureRoad(street.points) : null;
+        const from = road?.project(existing.getLatLng());
+        const to = road?.project(rider.location);
+        if (road && from != null && to != null && to > from && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+          const started = performance.now();
+          const move = (now: number) => {
+            const t = Math.min(1, (now - started) / 950);
+            existing.setLatLng(t === 1 ? rider.location : road.at(from + (to - from) * t));
+            if (t < 1) frames.set(rider.id, requestAnimationFrame(move));
+          };
+          frames.set(rider.id, requestAnimationFrame(move));
+        } else {
+          existing.setLatLng(rider.location);
+        }
       } else {
         const marker = L.marker([rider.location.lat, rider.location.lng], {
           icon,
@@ -268,7 +284,8 @@ export function DeliveryMap({
         riderMarkersRef.current.set(rider.id, marker);
       }
     }
-  }, [riders, selectedRiderId]);
+    return () => frames.forEach(frame => cancelAnimationFrame(frame));
+  }, [riders, selectedRiderId, routes]);
 
   const fitToContent = () => {
     const map = mapRef.current;
@@ -279,6 +296,9 @@ export function DeliveryMap({
     for (const rd of riders) coords.push([rd.location.lat, rd.location.lng]);
     for (const st of stops) coords.push([st.location.lat, st.location.lng]);
 
+    for (const route of routes) {
+      for (const point of route.points) coords.push([point.lat, point.lng]);
+    }
     if (coords.length === 1) {
       map.setView(coords[0], 15, { animate: true });
     } else if (coords.length > 1) {
@@ -296,7 +316,7 @@ export function DeliveryMap({
 
   // Fit bounds only on initial mount or explicit fitKey change (never per GPS update!)
   useEffect(() => {
-    const key = fitKey ?? 'initial';
+    const key = (fitKey ?? 'initial') + ':' + routes.some(route => route.isRoadGeometry);
     if (hasFittedRef.current === key) return;
     const hasPoints =
       restaurants.length > 0 || Boolean(customerPin) || riders.length > 0 || stops.length > 0;
@@ -305,7 +325,7 @@ export function DeliveryMap({
     const t = window.setTimeout(fitToContent, 60);
     return () => window.clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fitKey, restaurants.length, riders.length, stops.length, Boolean(customerPin)]);
+  }, [fitKey, routes.some(route => route.isRoadGeometry), restaurants.length, riders.length, stops.length, Boolean(customerPin)]);
 
   const toggleFullscreen = async () => {
     const el = wrapperRef.current;
@@ -371,7 +391,7 @@ export function DeliveryMap({
 
       {showApproximateNote && (
         <div className="absolute left-3 bottom-7 z-[800] px-2.5 py-1 rounded-md bg-white/90 dark:bg-[#212121]/90 border border-[#EAEAEA] dark:border-[#353535] text-[11px] text-[#525252] dark:text-[#A3A3A3]">
-          Approximate route line shown (turn-by-turn geometry unavailable)
+          Approximate line · Street route pending
         </div>
       )}
     </div>

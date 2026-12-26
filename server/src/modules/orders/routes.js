@@ -1,3 +1,4 @@
+import { getRoadRoute } from '../tracking/roads.js';
 import express from 'express';
 import { createRateLimitMiddleware } from '../../middleware/rateLimit.js';
 import { createAuthenticate, requireRole } from '../auth/middleware.js';
@@ -31,6 +32,13 @@ export function createOrdersRouter({ prisma, redis, city, tokenService, rateLimi
       res.set('Idempotency-Replayed', 'true');
     }
     res.status(201).json(order);
+  });
+
+  router.get('/:id/route', authenticate, limitRead, async (req, res) => {
+    const orderId = validateOrderId(req.params.id);
+    const order = await getOrderForActor({ prisma, actor: req.actor, orderId });
+    const route = await getRoadRoute(order);
+    res.json({ points: route?.points ?? [], distance_meters: route?.distance ?? null });
   });
 
   router.get('/:id', authenticate, limitRead, async (req, res) => {

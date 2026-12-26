@@ -168,5 +168,3 @@ h4,
 body.saving {cursor:progress}
 body.saving #root {pointer-events:none}
 body.saving:after{content:"Saving…";position:fixed;z-index:5000;bottom:3rem;left:50%;transform:translateX(-50%);padding:.6rem 1rem;border-radius:10px;background:#212121;color:white;font-size:14px}
-.leaflet-marker-icon {transition:transform .55s linear}
-@media(prefers-reduced-motion:reduce){.leaflet-marker-icon{transition:none}}

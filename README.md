@@ -22,7 +22,7 @@ npm run dev
 The default screen creates evaluation accounts and persists orders through Express.
 Switch roles in one tab to pay, prepare, accept and deliver. The admin console requires a private admin JWT.
 React and TypeScript render the storefront and role dashboards. Leaflet displays OpenStreetMap tiles.
-The line between stops is approximate. Simulated GPS travels through the real tracking stream.
+The connected map requests `GET /api/orders/:id/route` for a street route. The server sends the pickup and drop-off coordinates to the [FOSSGIS OSRM service](https://routing.openstreetmap.de/about.html) using its car profile. Use fictional locations for evaluation. The single-instance cache holds up to 200 routes for an hour, and routing requests are limited to one per 1.1 seconds. Configure OSRM_BASE_URL for a dedicated routing server at scale. A dashed line indicates an unavailable route. The simulated rider waits at pickup until the street route loads. After pickup the last delivery stop uses remaining road distance for ETA when near the route. Multiple pending stops use the existing batching estimate. Simulated GPS travels through the real tracking stream.
 The UI requests the extended test menu via `/api/eval/actors?menu=storefront` and server deadlines via `/api/riders/:id/offers?expiry=true`. Both are opt-in.
 Set `VITE_API_BASE_URL=/api` and `VITE_DEMO_MODE=false` for a same-origin evaluation build. Live sessions are tab-scoped and admin credentials stay in memory.
 Open `/?preview` for the separate sample tour with browser-local orders.

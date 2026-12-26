@@ -1,8 +1,9 @@
+import { measureRoad } from '../utils/road';
 import { useAppStore as store } from '../store/useAppStore';
 import type { Order, OrderStatus, LatLng, Restaurant, Rider, DeliveryOffer } from '../types/domain';
 import { apiRequest as request } from './api';
 import { subscribeAuthenticatedSSE } from './sse';
-import { haversineMeters, interpolateLatLng, computeBearingDeg } from '../utils/orderRules';
+import { haversineMeters, computeBearingDeg } from '../utils/orderRules';
 import { FOOD_CATEGORIES, HERO_BANNER_IMAGE } from '../mocks/demoData';
 
 type Actor = { id: string; token: string };
@@ -155,7 +156,7 @@ export async function startLive() {
       key,
       JSON.stringify({
         session,
-        orders,
+        orders: orders.map(o => ({ ...o, routePoints: [], isRoadGeometry: false })),
         basket: {
           cart,
           cartRestaurantId,
@@ -231,6 +232,21 @@ export async function startLive() {
       }),
     );
   }
+  const retryAt = new Map<string, number>();
+  async function loadRoad(id: string) {
+    if ((retryAt.get(id) ?? 0) > Date.now()) return;
+    retryAt.set(id, Date.now() + 35000);
+    try {
+      const { points } = await request<{ points: LatLng[] }>('/orders/' + id + '/route', { token: c.token });
+      const current = get().orders.find(o => o.id === id);
+      if (current && active(current) && points.length >= 2) {
+        put({ ...current, routePoints: points, isRoadGeometry: true });
+      }
+    } catch {
+      // The periodic order refresh retries failed routes without blocking checkout.
+    }
+  }
+
   function apply(data: ApiOrder) {
     const prev = get().orders.find((o) => o.id === data.id);
     const pickup = data.pickup ?? near;
@@ -275,8 +291,8 @@ export async function startLive() {
               ? 'SEARCHING'
               : 'UNASSIGNED',
       etaMinutes: done ? null : (prev?.etaMinutes ?? null),
-      routePoints: [pickup, data.dropoff],
-      isRoadGeometry: false,
+      routePoints: prev?.isRoadGeometry ? prev.routePoints : [pickup, data.dropoff],
+      isRoadGeometry: Boolean(prev?.isRoadGeometry),
       dispatchDecisions: [],
       pickedUpAt: at('PICKED_UP'),
       prepStartedAt: at('ACCEPTED'),
@@ -284,6 +300,7 @@ export async function startLive() {
       deliveredAt: at('DELIVERED'),
     };
     put(o);
+    if (active(o) && !o.isRoadGeometry && data.pickup) void loadRoad(o.id);
     return o;
   }
   const versions = new Map<string, number>();
@@ -303,16 +320,15 @@ export async function startLive() {
     pinging = true;
     try {
       const trip = get().orders.find((o) => o.status === 'PICKED_UP' && o.riderId === r.id);
-      const pos = trip
-        ? interpolateLatLng(
-            trip.restaurantLocation,
-            trip.customerLocation,
-            Math.min(
-              1,
-              Math.max(0, (Date.now() - Date.parse(trip.pickedUpAt || trip.updatedAt)) / 90000),
-            ),
-          )
-        : near;
+      const assigned = get().orders.find(o => o.status === 'READY' && o.riderId === r.id);
+      let pos = assigned?.routePoints[0] ?? near;
+      if (trip) {
+        const road = measureRoad(trip.routePoints);
+        const elapsed = Date.now() - Date.parse(trip.pickedUpAt || trip.updatedAt);
+        pos = trip.isRoadGeometry
+          ? road.at(road.length * Math.max(0, elapsed / 90000))
+          : trip.restaurantLocation;
+      }
       await request('/riders/' + r.id + '/location', { method: 'POST', token: r.token, body: pos });
       updateBike({
         location: pos,
@@ -384,6 +400,7 @@ export async function startLive() {
             : c.token;
         await request('/orders/' + id + '/status', { method: 'POST', token, body: { status } });
         await refresh(id);
+        if (status === 'PICKED_UP') await ping();
         if (status === 'READY')
           get().pushToast('Ready for dispatch. Open Rider to accept the offer.', 'success');
         if (!get().orders.some(active)) updateBike({ online: false });

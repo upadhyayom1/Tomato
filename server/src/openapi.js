@@ -440,6 +440,18 @@ export const openapi = {
         },
       },
     },
+    '/api/orders/{id}/route': {
+      get: {
+        summary: 'Street geometry for an authorized order map',
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+        responses: {
+          200: { description: 'Ordered lat/lng points and distance_meters. Empty points indicate unavailable routing.' },
+          401: { $ref: '#/components/responses/Unauthorized' },
+          403: { $ref: '#/components/responses/Forbidden' },
+        },
+      },
+    },
     '/api/orders/{id}/track': {
       get: {
         summary: 'Stream real-time order status, assigned rider coordinates, and route-aware ETA via SSE',

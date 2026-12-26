@@ -1340,7 +1340,7 @@ export function CustomerTrackOrderPage() {
                         {
                           id: order.id,
                           points: order.routePoints,
-                          completedIndex: order.status === 'PICKED_UP' ? 2 : 0,
+                          completedIndex: order.isRoadGeometry ? 0 : (order.status === 'PICKED_UP' ? 2 : 0),
                           isRoadGeometry: order.isRoadGeometry,
                           highlighted: true,
                         },

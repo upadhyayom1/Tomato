@@ -1,3 +1,4 @@
+import { roadEta } from './roads.js';
 import express from 'express';
 import { AppError } from '../../errors/appError.js';
 import { createRateLimitMiddleware } from '../../middleware/rateLimit.js';
@@ -131,7 +132,7 @@ export function createTrackingRouter({
           pendingStops: routeInfo.stops,
         });
         if (typeof perOrder[orderId] === 'number') {
-          etaSeconds = perOrder[orderId];
+          etaSeconds = roadEta(orderId, location, routeInfo.stops, perOrder[orderId]);
         }
       }
 

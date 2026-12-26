@@ -246,7 +246,9 @@ export function deliveryTiming(order: Order): string {
     return order.etaMinutes <= 1 ? 'Arriving soon' : 'Arriving in ' + order.etaMinutes + ' min';
   }
   if (order.riderId || order.status === 'PICKED_UP') return 'Waiting for rider GPS';
-  const meters = haversineMeters(order.restaurantLocation, order.customerLocation);
-  const minutes = Math.max(1, Math.ceil(Math.round(meters * 1.2 / 4) / 60));
+  const meters = order.isRoadGeometry
+    ? order.routePoints.reduce((total, point, i, points) => i ? total + haversineMeters(points[i-1], point) : total, 0)
+    : haversineMeters(order.restaurantLocation, order.customerLocation) * 1.2;
+  const minutes = Math.max(1, Math.ceil(Math.round(meters / 4) / 60));
   return 'About ' + minutes + ' min after pickup';
 }

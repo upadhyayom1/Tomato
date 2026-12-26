@@ -1,3 +1,4 @@
+import { cachedRoad, roadEta } from '../tracking/roads.js';
 import { summarizeDispatchDecisions } from '../dispatch/decisions.js';
 import { DEFAULT_CITY } from '../riders/keys.js';
 import { getRiderLocation } from '../riders/locationIndex.js';
@@ -137,7 +138,10 @@ export function createSupportTools({
       });
       if (['PLACED', 'ACCEPTED', 'READY'].includes(order.status)) {
         const distance = haversineDistanceMeters(order.restaurant, { lat: order.dropLat, lng: order.dropLng });
-        result.travel_seconds = estimateEtaSecondsFromDistance(distance);
+        const road = cachedRoad(orderId);
+        result.travel_seconds = road
+          ? estimateEtaSecondsFromDistance(road.distance, { roadMultiplier: 1 })
+          : estimateEtaSecondsFromDistance(distance);
       }
       return result;
     }
@@ -184,7 +188,7 @@ export function createSupportTools({
       const route = await loadPendingRouteStopsForOrder(prisma, orderId).catch(() => null);
       if (route?.stops.length && route.riderId === activeOffer.riderId) {
         const times = computePerOrderRouteEtas({ riderLocation: cachedLocation, pendingStops: route.stops });
-        eta.eta_seconds = times[orderId] ?? eta.eta_seconds;
+        eta.eta_seconds = roadEta(orderId, cachedLocation, route.stops, times[orderId] ?? eta.eta_seconds);
       }
     }
     return eta;
