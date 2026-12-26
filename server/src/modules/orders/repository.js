@@ -142,12 +142,14 @@ export function findOrderExists(db, orderId) {
   });
 }
 
+// Serialize order writers while allowing FK checks from a sibling route's
+// stop inserts. FOR UPDATE can deadlock those checks against the rider lock.
 export async function lockOrderForTransition(tx, orderId) {
   const rows = await tx.$queryRaw`
     SELECT id, "customerId", "restaurantId", total, status
     FROM "Order"
     WHERE id = ${orderId}::uuid
-    FOR UPDATE
+    FOR NO KEY UPDATE
   `;
   return rows[0] ?? null;
 }

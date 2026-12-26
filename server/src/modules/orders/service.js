@@ -221,6 +221,9 @@ export async function transitionOrderStatus({ prisma, actor, orderId, targetStat
     }
 
     if (targetStatus === 'PICKED_UP' && activeAssignment) {
+      // Accepting a second order replaces this rider's pending stops. Serialize
+      // pickup with that rewrite to prevent reintroducing a completed pickup.
+      await lockRidersInOrder(tx, [activeAssignment.riderId]);
       await markOrderStopCompleted(tx, { orderId, type: 'PICKUP' });
     } else if (targetStatus === 'DELIVERED' && activeAssignment) {
       await lockRidersInOrder(tx, [activeAssignment.riderId]);

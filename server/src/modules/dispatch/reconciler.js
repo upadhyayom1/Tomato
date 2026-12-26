@@ -20,7 +20,7 @@ export async function expireSingleOffer(
       SELECT id, status
       FROM "Order"
       WHERE id = ${candidate.orderId}::uuid
-      FOR UPDATE
+      FOR NO KEY UPDATE
     `;
     const riderRows = await tx.$queryRaw`
       SELECT id, reserved, active

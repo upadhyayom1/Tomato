@@ -223,7 +223,10 @@ export async function runSimulation({
         metrics.offerPolls += 1;
         for (const offer of inboxRes.body.offers || []) {
           const state = orderState.get(offer.order_id);
-          if (state && !state.firstOfferAtMs) {
+          // A fast worker can publish before the READY response reaches us.
+          // Leave unknown offers for the next poll or their actual owner.
+          if (!state) continue;
+          if (!state.firstOfferAtMs) {
             state.firstOfferAtMs = Date.now();
             metrics.timeToFirstOfferMs.push(state.firstOfferAtMs - state.readyAtMs);
           }

@@ -52,7 +52,7 @@ export async function reserveRiderAndCreateOffer({
         FROM "Order" o
         JOIN "Restaurant" r ON r.id = o."restaurantId"
         WHERE o.id = ${orderId}::uuid
-        FOR UPDATE OF o
+        FOR NO KEY UPDATE OF o
       `;
       const order = orderRows[0];
       if (!order) {
@@ -425,7 +425,7 @@ export async function acceptOffer({ prisma, riderId, offerId, redis = null, city
         FROM "Order" o
         JOIN "Restaurant" r ON r.id = o."restaurantId"
         WHERE o.id = ${lookup.orderId}::uuid
-        FOR UPDATE OF o
+        FOR NO KEY UPDATE OF o
       `;
       const order = orderRows[0];
       if (!order) {
