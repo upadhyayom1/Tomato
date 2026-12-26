@@ -7,6 +7,30 @@ Express API and BullMQ worker for real-time food delivery dispatch. Use Node.js 
 - `client/` contains the Vite frontend with four connected evaluation roles and an offline preview.
 - `server/` contains the Express API, BullMQ worker, Prisma migrations and backend tests.
 
+## Hosted checks
+
+[Service readiness](https://tomato-live-om.onrender.com/ready) checks PostgreSQL and Redis. [GitHub Actions](https://github.com/upadhyayom1/Tomato/actions/workflows/readiness.yml) requests this endpoint on a five-minute schedule, retries once, and fails if either dependency is down. The workflow also supports manual runs. Scheduled jobs can be delayed. Render free instances can still restart or sleep.
+
+To check the hosted API from `server/`, set the deployment's payment secret in the ignored `.env` and run the following. These commands create persistent test orders. Isolate runs in the same city by waiting at least 60 seconds for previous riders to go offline.
+
+```sh
+node --env-file=.env scripts/check-live.js https://tomato-live-om.onrender.com
+npm run simulate -- --url https://tomato-live-om.onrender.com --profile burst --poll-ms 2000 --max-drain-ms 90000
+```
+
+The first command verifies payment gating, replay rejection, a four-way acceptance race, two distinct tracking estimates, support and delivery. The second schedules 300 orders over 120 seconds. It measures when a rider observes an offer, including the polling delay. GPS runs independently on a five-second timer. The client reports duplicate successful assignments, peak rider load, response status counts and per-endpoint latency. Database invariant tests are in `server/tests/integration/dispatch-races-pg.test.js`.
+
+### Hosted result on 27 December 2026 IST
+
+On [revision 9d4ae99](https://github.com/upadhyayom1/Tomato/commit/9d4ae9977388a6c3f065ddc655b016aa76e4ad01) the burst above completed 300 of 300 simulated deliveries with 100 moving riders. The client saw 300 distinct accepted orders, no duplicate successes, a peak of two active orders per rider, and zero 5xx or network failures across 9,313 measured requests. Two intentional conflicts returned 409. The SSE request was measured separately.
+
+| Measured from the READY response | Median | 95th percentile |
+| --- | ---: | ---: |
+| First offer seen by the rider | 2.97 s | 4.73 s |
+| Simulated delivery confirmed | 5.75 s | 7.94 s |
+
+The 120-second arrival window took 127.07 seconds including setup and the last READY response. Remaining deliveries took another 4.84 seconds. These are client measurements with short simulated pickup and delivery delays. They include network time and polling. This run measures one workload and cannot establish long-term uptime.
+
 ## Frontend
 
 From the repository root, run the client independently.
@@ -17,7 +41,7 @@ npm ci
 npm run dev
 ```
 
-[Open the hosted app](https://tomato-live-om.onrender.com/) · [API reference](https://tomato-live-om.onrender.com/docs) · [Manual test guide](manual_test_guide.md)
+[Open the hosted app](https://tomato-live-om.onrender.com/) · [API reference](https://tomato-live-om.onrender.com/docs) · [Hosted checks](#hosted-checks)
 
 The default screen creates evaluation accounts and persists orders through Express.
 Switch roles in one tab to pay, prepare, accept and deliver. The admin console requires a private admin JWT.
@@ -212,7 +236,13 @@ Both `src/server.js` and `src/worker.js` handle `SIGTERM` and `SIGINT` with a si
 
 Use `src/logger.js` once at the boundary handling a failure. Throw errors from services and let the Express error middleware (`log.requestError`) or BullMQ worker boundary (`log.workerError`) log them. JSON lines go to stdout for `info` and stderr for `warn` and `error`.
 
-Allowed structured fields are fixed: `time`, `level`, `event`, `code`, `request_id`, `status`, `method`, `port`, `dependency`, `role`, `queue`, `job_id`, `attempt`, `duration_ms`, `signal`, `concurrency`, `policy`, `radius_m`, `surge_active`, `waiting_orders`, `available_slots`, and `limit`. Runtime error codes are mapped through an explicit allowlist (`classifyErrorCode`) so raw exceptions, URLs, credentials, bodies, tokens, and headers never enter logs.
+Allowed structured fields are fixed: `time`, `level`, `event`, `code`, `request_id`, `status`, `method`, `port`, `dependency`, `role`, `queue`, `job_id`, `attempt`, `duration_ms`, `signal`, `concurrency`, `policy`, `radius_m`, `surge_active`, `waiting_orders`, `available_slots`, `route`, `connections`, `waiting_clients`, and `limit`. Runtime error codes are mapped through an explicit allowlist (`classifyErrorCode`) so raw exceptions, URLs, credentials, bodies, tokens, and headers never enter logs.
+
+## Hosted database and dispatch performance
+
+The API and worker each own a bounded PostgreSQL pool. The hosted service uses `DB_POOL_MAX=12` per process and `WORKER_CONCURRENCY=6`. Prisma manages the schema, migrations and model queries. A Prisma client extension executes parameterized SQL templates directly on the same pg pool for high-frequency operations. Each write transaction keeps one checked-out connection through commit or rollback. Failed rollbacks discard the connection.
+
+The API groups concurrent offer polls for up to 30 ms and separates results by authenticated rider. A Redis script reads distances, coordinates and freshness together. The worker overlaps the base-radius search with surge evaluation and repeats the search when the radius changes. Every reservation still checks the order and capacity under locks. During bursts the relay looks for due work every 250 ms, with up to four independent publications at a time.
 
 ## Data model
 
@@ -241,11 +271,11 @@ offer or assignment rows together under locks to keep them synchronized.
 
 - **Consistency & locks**: Every mutation acquires PostgreSQL row locks in global order (`Order → Rider → Offer`, or `Order → Payment`) and compares offer deadlines against `clock_timestamp()`, never process clocks or `now()`.
 - **Outbox & idempotency**: State changes, order creation idempotency records, and dispatch triggers (`ORDER_READY`, `OFFER_EXPIRE`) commit atomically in PostgreSQL; BullMQ relays run outside transactions with stable UUID job IDs and reconciler recovery.
-- **Limitations**: ETAs use straight-line Haversine distance scaled by a fixed road multiplier (`1.2`) and speed (`4 m/s`) rather than live traffic routing. Support uses a small English intent classifier and server-rendered answers. Two-order route batching and surge radius expansion operate per pickup area using Redis GEO and PostgreSQL state; run migrations privately with `DIRECT_URL`. Runtime settings include `DATABASE_URL`, `REDIS_URL` (`rediss://` in production), `JWT_SECRET`, `PAYMENT_WEBHOOK_SECRET`, and `ENABLE_EVAL_ACTORS` (on evaluation hosts only) with both API and worker deployed on the same Git revision.
+- **Limitations** — The map uses road geometry when available. The ETA can use remaining road distance after pickup and otherwise estimates distance from coordinates and a road multiplier. There is no live traffic feed. Support selects verified statements with Groq when configured and falls back to local intent matching. Two-order route batching and surge radius expansion operate per pickup area using Redis GEO and PostgreSQL state; run migrations privately with `DIRECT_URL`. Runtime settings include `DATABASE_URL`, `REDIS_URL` (`rediss://` in production), `JWT_SECRET`, `PAYMENT_WEBHOOK_SECRET`, and `ENABLE_EVAL_ACTORS` (on evaluation hosts only) with both API and worker deployed on the same Git revision.
 
-## Local verification results (post-bonus)
+## Earlier local results before the hosted performance changes
 
 - `cd server && npm run db:validate && npm run db:generate && npm run test:db && npm test`: **36 test files / 110 tests passed** (9.32s) across all 3 migrations (`202612210001_initial`, `202612220001_batch_routes`, `202612220002_dispatch_decisions`).
 - `cd client && npm test && npm run build`: **6 / 6 tests passed**, Vite production bundle built cleanly.
 - Embedded G2 simulator checkpoint (`simulator-pg.test.js`, 24 orders, 6 capacity-2 riders, distributed rate limiting enabled): `completed=24`, `failed=0`, `remaining=0`, `peak_observed_active=12`, `arrival_ms=662`, `drain_ms=5486`, `sse_first_event_ms=49.1`, `time_to_first_offer_ms` p50 `293` / p95 `5345`, `completion_ms` p50 `480` / p95 `5501`, all M1–M7 checks `true`.
-- The hosted evaluation uses Neon and Upstash over TLS. The manual guide distinguishes the small hosted run from the full default and burst benchmarks.
+- The hosted evaluation uses Neon and Upstash over TLS. See [hosted checks](#hosted-checks) for the current live test procedure.

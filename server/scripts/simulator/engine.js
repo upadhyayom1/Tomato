@@ -36,25 +36,15 @@ function signWebhook(rawBody, secret) {
   return `t=${timestamp},v1=${hex}`;
 }
 
-async function fetchJson(url, options) {
-  const res = await fetch(url, options);
-  const text = await res.text();
-  let body = null;
-  try {
-    body = text ? JSON.parse(text) : null;
-  } catch {
-    body = null;
-  }
-  return { status: res.status, ok: res.ok, headers: res.headers, body };
-}
-
 async function measureSseFirstEventMs(baseUrl, orderId, customerToken) {
   const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 30000);
   const startedAt = performance.now();
   try {
     const res = await fetch(`${baseUrl}/api/orders/${orderId}/track`, {
       headers: { Authorization: `Bearer ${customerToken}` },
       signal: controller.signal,
+      redirect: 'error',
     });
     if (!res.ok || !res.body) return null;
     const reader = res.body.getReader();
@@ -70,6 +60,7 @@ async function measureSseFirstEventMs(baseUrl, orderId, customerToken) {
     }
     return null;
   } finally {
+    clearTimeout(timeout);
     controller.abort();
   }
 }
@@ -90,6 +81,8 @@ export async function runSimulation({
   deliverDelayMs = 250,
   maxDrainMs = 60_000,
 }) {
+  if (![orders, riders, restaurants, customers, riderCapacity, pollIntervalMs, pingIntervalMs]
+    .every(n => Number.isSafeInteger(n) && n > 0)) throw new Error('INVALID_SIMULATION_SIZE');
   const cleanBase = baseUrl.replace(/\/$/, '');
   const startedAtMs = Date.now();
 
@@ -117,6 +110,36 @@ export async function runSimulation({
       support_why_ok: false,
     },
   };
+
+  const timings = new Map();
+  const statuses = {};
+  let serverErrors = 0;
+  let networkErrors = 0;
+  async function fetchJson(url, options) {
+    const name = url.split('/').at(-1);
+    const start = performance.now();
+    let status = 0;
+    try {
+      const res = await fetch(url, { ...options, signal: AbortSignal.timeout(45000), redirect: 'error' });
+      status = res.status;
+      if (status >= 500) serverErrors++;
+      const body = await res.json().catch(() => null);
+      return { status, ok: res.ok, headers: res.headers, body };
+    } catch {
+      networkErrors++;
+      return { status: 0, ok: false, body: null };
+    } finally {
+      statuses[status] = (statuses[status] ?? 0) + 1;
+      if (!timings.has(name)) timings.set(name, []);
+      timings.get(name).push(performance.now() - start);
+    }
+  }
+
+  const assigned = new Set();
+  const riderLoads = new Map();
+  let duplicateAssignments = 0;
+  let overloads = 0;
+  let peakRiderLoad = 0;
 
   // M1: Provision independent actors.
   const actorsRes = await fetchJson(`${cleanBase}/api/eval/actors`, {
@@ -192,6 +215,7 @@ export async function runSimulation({
     });
     if (deliverRes.ok) {
       state.deliveredAtMs = Date.now();
+      riderLoads.set(rider.id, riderLoads.get(rider.id) - 1);
       metrics.completed += 1;
       metrics.currentActive = Math.max(0, metrics.currentActive - 1);
       metrics.completionMs.push(state.deliveredAtMs - state.readyAtMs);
@@ -205,16 +229,16 @@ export async function runSimulation({
 
   const riderLoops = actorPool.riders.map(async (rider, idx) => {
     let step = 1;
-    let nextPingAt = Date.now() + pingIntervalMs;
+    // Do not let a slow inbox or an acceptance delay the next GPS update.
+    let pendingPing = null;
+    const pingTimer = setInterval(() => {
+      if (pendingPing || stopped) return;
+      pendingPing = pingRider(rider, idx, step++).finally(() => { pendingPing = null; });
+    }, pingIntervalMs);
+    pingTimer.unref();
     const activeFulfillments = new Set();
 
     while (!stopped) {
-      if (Date.now() >= nextPingAt) {
-        await pingRider(rider, idx, step).catch(() => {});
-        step += 1;
-        nextPingAt = Date.now() + pingIntervalMs;
-      }
-
       const inboxRes = await fetchJson(`${cleanBase}/api/riders/${rider.id}/offers`, {
         headers: { Authorization: `Bearer ${rider.token}` },
       }).catch(() => null);
@@ -240,6 +264,15 @@ export async function runSimulation({
           ).catch(() => null);
 
           if (acceptRes?.ok) {
+            if (assigned.has(offer.order_id)) {
+              duplicateAssignments++;
+              continue;
+            }
+            assigned.add(offer.order_id);
+            const active = (riderLoads.get(rider.id) ?? 0) + 1;
+            riderLoads.set(rider.id, active);
+            peakRiderLoad = Math.max(peakRiderLoad, active);
+            if (active > rider.capacity) overloads++;
             metrics.currentActive += 1;
             metrics.peakObservedActive = Math.max(metrics.peakObservedActive, metrics.currentActive);
             const task = fulfillOrder(rider, offer.order_id).finally(() => activeFulfillments.delete(task));
@@ -253,7 +286,8 @@ export async function runSimulation({
       await sleep(pollIntervalMs);
     }
 
-    await Promise.allSettled([...activeFulfillments]);
+    clearInterval(pingTimer);
+    await Promise.allSettled([...activeFulfillments, pendingPing]);
   });
 
   // Launch orders across the arrival window.
@@ -323,7 +357,7 @@ export async function runSimulation({
       });
       metrics.checks.idempotency_conflict_409 = conflictRes.status === 409;
 
-      metrics.sseFirstEventMs = await measureSseFirstEventMs(cleanBase, order.id, customer.token);
+      metrics.sseFirstEventMs = await measureSseFirstEventMs(cleanBase, order.id, customer.token).catch(() => null);
 
       const whereRes = await fetchJson(`${cleanBase}/api/support/ask`, {
         method: 'POST',
@@ -409,6 +443,16 @@ export async function runSimulation({
     offer_polls: metrics.offerPolls,
     rider_pings: metrics.riderPings,
     peak_observed_active: metrics.peakObservedActive,
+    distinct_assigned_orders: assigned.size,
+    duplicate_assignments: duplicateAssignments,
+    peak_observed_rider_load: peakRiderLoad,
+    observed_capacity_breaches: overloads,
+    http_statuses: statuses,
+    server_errors: serverErrors,
+    network_errors: networkErrors,
+    request_ms: Object.fromEntries([...timings].map(([path, ms]) => [
+      path, { count: ms.length, p50: percentile(ms, 50), p95: percentile(ms, 95) },
+    ])),
     arrival_ms: metrics.arrivalMs,
     drain_ms: metrics.drainMs,
     sse_first_event_ms: metrics.sseFirstEventMs,

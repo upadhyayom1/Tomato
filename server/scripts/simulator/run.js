@@ -56,7 +56,9 @@ async function main() {
   try {
     const summary = await runSimulation(config);
     process.stdout.write(JSON.stringify(summary, null, 2) + '\n');
-    if (summary.failed > 0 || summary.remaining > 0) {
+    if (summary.failed || summary.remaining || summary.duplicate_assignments ||
+        summary.observed_capacity_breaches || summary.server_errors || summary.network_errors ||
+        summary.sse_first_event_ms == null || !Object.values(summary.checks).every(Boolean)) {
       process.exitCode = 1;
     }
   } catch {
