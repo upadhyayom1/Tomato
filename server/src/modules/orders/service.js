@@ -33,6 +33,7 @@ function idempotencyConflictError() {
 }
 
 export function isIdempotencyKeyConflict(err) {
+  if (err?.code === '23505') return err.constraint === 'IdempotencyRecord_pkey';
   if (err?.code !== 'P2002') return false;
 
   const meta = err.meta ?? {};
@@ -118,7 +119,7 @@ export async function createOrder({ prisma, customerId, input, idempotencyKey })
   }
 
   try {
-    const created = await prisma.$transaction(async tx => {
+    const created = await prisma.sqlTransaction(async tx => {
       const restaurant = await findRestaurantById(tx, input.restaurantId);
       if (!restaurant) {
         throw AppError.notFound('NOT_FOUND', 'Restaurant not found');
@@ -178,7 +179,7 @@ export async function getOrderForActor({ prisma, actor, orderId }) {
 }
 
 export async function transitionOrderStatus({ prisma, actor, orderId, targetStatus }) {
-  return prisma.$transaction(async tx => {
+  return prisma.sqlTransaction(async tx => {
     // Follow global lock order: Order first, then Payment/Offer/Assignment as needed.
     const order = await lockOrderForTransition(tx, orderId);
     if (!order) {

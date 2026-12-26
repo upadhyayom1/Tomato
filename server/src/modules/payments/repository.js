@@ -1,5 +1,5 @@
 export async function lockOrderForPayment(tx, orderId) {
-  const rows = await tx.$queryRaw`
+  const rows = await tx.sql`
     SELECT id, total, status
     FROM "Order"
     WHERE id = ${orderId}::uuid
@@ -9,7 +9,7 @@ export async function lockOrderForPayment(tx, orderId) {
 }
 
 export async function lockPayment(tx, orderId) {
-  const rows = await tx.$queryRaw`
+  const rows = await tx.sql`
     SELECT "orderId", status
     FROM "Payment"
     WHERE "orderId" = ${orderId}::uuid
@@ -18,25 +18,19 @@ export async function lockPayment(tx, orderId) {
   return rows[0] ?? null;
 }
 
-export function findPaymentEventById(tx, eventId) {
-  return tx.paymentEvent.findUnique({
-    where: { id: eventId },
-    select: { id: true, orderId: true },
-  });
+export async function findPaymentEventById(tx, eventId) {
+  const [row] = await tx.sql`SELECT id FROM "PaymentEvent" WHERE id = ${eventId}`;
+  return row;
 }
 
 export async function recordSucceededPayment(tx, { eventId, orderId, type, amount }) {
-  await tx.paymentEvent.create({
-    data: {
-      id: eventId,
-      orderId,
-      type,
-      amount,
-    },
-  });
-
-  await tx.payment.update({
-    where: { orderId },
-    data: { status: 'SUCCEEDED' },
-  });
+  await tx.sql`
+    WITH receipt AS (
+      INSERT INTO "PaymentEvent" (id, "orderId", type, amount)
+      VALUES (${eventId}, ${orderId}::uuid, ${type}, ${amount})
+      RETURNING "orderId"
+    )
+    UPDATE "Payment" SET status = 'SUCCEEDED'
+    WHERE "orderId" = (SELECT "orderId" FROM receipt)
+  `;
 }

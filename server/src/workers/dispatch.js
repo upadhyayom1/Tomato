@@ -16,7 +16,7 @@ function getJobDurationMs(job) {
 }
 
 async function inspectOrderDispatchEligibility(prisma, orderId) {
-  const rows = await prisma.$queryRaw`
+  const rows = await prisma.sql`
     SELECT
       o.id,
       o.status,

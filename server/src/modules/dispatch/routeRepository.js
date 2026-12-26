@@ -1,6 +1,6 @@
 export async function loadActiveOrdersForRider(tx, riderId, { excludeOrderId } = {}) {
   // One join instead of loading the assignment, offer, order and kitchen separately.
-  const rows = await tx.$queryRaw`
+  const rows = await tx.sql`
     SELECT o.id, o.status, o."dropLat", o."dropLng", r.lat, r.lng
     FROM "Assignment" a
     JOIN "Order" o ON o.id = a."orderId"
@@ -18,7 +18,7 @@ export async function loadActiveOrdersForRider(tx, riderId, { excludeOrderId } =
 }
 
 export async function replaceRiderPendingRouteStops(tx, { riderId, stops }) {
-  const routeRows = await tx.$queryRaw`
+  const routeRows = await tx.sql`
     INSERT INTO "Route" (id, "riderId", version, "updatedAt")
     VALUES (gen_random_uuid(), ${riderId}::uuid, 1, clock_timestamp())
     ON CONFLICT ("riderId")
@@ -28,36 +28,25 @@ export async function replaceRiderPendingRouteStops(tx, { riderId, stops }) {
   const route = routeRows[0];
 
   // Clear incomplete stops so re-sequencing never collides on (routeId, sequence).
-  await tx.routeStop.deleteMany({
-    where: {
-      routeId: route.id,
-      completedAt: null,
-    },
-  });
-
-  const maxCompletedRows = await tx.$queryRaw`
-    SELECT COALESCE(MAX(sequence), 0)::int AS "maxSeq"
-    FROM "RouteStop"
-    WHERE "routeId" = ${route.id}::uuid
-  `;
-  const startSeq = (maxCompletedRows[0]?.maxSeq ?? 0) + 1;
-
-  if (stops.length > 0) {
-    await tx.routeStop.createMany({
-      data: stops.map((stop, idx) => ({
-        routeId: route.id,
-        orderId: stop.orderId,
-        type: stop.type,
-        sequence: startSeq + idx,
-      })),
-    });
+  await tx.sql`DELETE FROM "RouteStop" WHERE "routeId" = ${route.id}::uuid AND "completedAt" IS NULL`;
+  if (stops.length) {
+    await tx.sql`
+      INSERT INTO "RouteStop" (id, "routeId", "orderId", type, sequence)
+      SELECT gen_random_uuid(), ${route.id}::uuid, (item->>'orderId')::uuid,
+             (item->>'type')::"RouteStopType", prior.max_seq + stop.idx::int
+      FROM jsonb_array_elements(${JSON.stringify(stops)}::jsonb) WITH ORDINALITY AS stop(item, idx)
+      CROSS JOIN (
+        SELECT COALESCE(MAX(sequence), 0) AS max_seq FROM "RouteStop"
+        WHERE "routeId" = ${route.id}::uuid
+      ) prior
+    `;
   }
 
   return { routeId: route.id, version: route.version };
 }
 
 export async function markOrderStopCompleted(tx, { orderId, type }) {
-  await tx.$queryRaw`
+  await tx.sql`
     UPDATE "RouteStop"
     SET "completedAt" = clock_timestamp()
     WHERE "orderId" = ${orderId}::uuid
@@ -67,75 +56,39 @@ export async function markOrderStopCompleted(tx, { orderId, type }) {
 }
 
 export async function removeCancelledOrderFromRiderRoute(tx, { riderId, orderId }) {
-  const route = await tx.route.findUnique({
-    where: { riderId },
-    select: { id: true },
-  });
+  const [route] = await tx.sql`SELECT id FROM "Route" WHERE "riderId" = ${riderId}::uuid`;
   if (!route) return;
-
-  await tx.routeStop.deleteMany({
-    where: {
-      routeId: route.id,
-      orderId,
-      completedAt: null,
-    },
-  });
-
-  // Compact remaining incomplete stops in deterministic sequence order and bump version.
-  const remaining = await tx.routeStop.findMany({
-    where: { routeId: route.id, completedAt: null },
-    orderBy: { sequence: 'asc' },
-    select: { id: true, orderId: true, type: true },
-  });
-
+  // The replacement below deletes incomplete stops and compacts the survivors.
+  const remaining = await tx.sql`
+    SELECT "orderId", type FROM "RouteStop"
+    WHERE "routeId" = ${route.id}::uuid AND "completedAt" IS NULL AND "orderId" <> ${orderId}::uuid
+    ORDER BY sequence
+  `;
   await replaceRiderPendingRouteStops(tx, {
     riderId,
-    stops: remaining.map(({ orderId: oid, type }) => ({ orderId: oid, type })),
+    stops: remaining,
   });
 }
 
 export async function loadPendingRouteStopsForOrder(prisma, orderId) {
-  const assignment = await prisma.assignment.findFirst({
-    where: { orderId, releasedAt: null },
-    select: { riderId: true },
-  });
-  if (!assignment) return null;
-
-  const route = await prisma.route.findUnique({
-    where: { riderId: assignment.riderId },
-    select: {
-      id: true,
-      riderId: true,
-      version: true,
-      stops: {
-        where: { completedAt: null },
-        orderBy: { sequence: 'asc' },
-        select: {
-          orderId: true,
-          type: true,
-          sequence: true,
-          order: {
-            select: {
-              dropLat: true,
-              dropLng: true,
-              restaurant: { select: { lat: true, lng: true } },
-            },
-          },
-        },
-      },
-    },
-  });
-  if (!route) return null;
-
+  // Read the active assignment and the ordered stops in one snapshot.
+  // Sibling orders inform the ETA only and are never returned on the stream.
+  const rows = await prisma.sql`
+    SELECT a."riderId", r.version, s."orderId", s.type, s.sequence,
+           CASE WHEN s.type = 'PICKUP' THEN k.lat ELSE o."dropLat" END AS lat,
+           CASE WHEN s.type = 'PICKUP' THEN k.lng ELSE o."dropLng" END AS lng
+    FROM "Assignment" a
+    JOIN "Route" r ON r."riderId" = a."riderId"
+    JOIN "RouteStop" s ON s."routeId" = r.id AND s."completedAt" IS NULL
+    JOIN "Order" o ON o.id = s."orderId"
+    JOIN "Restaurant" k ON k.id = o."restaurantId"
+    WHERE a."orderId" = ${orderId}::uuid AND a."releasedAt" IS NULL
+    ORDER BY s.sequence
+  `;
+  if (!rows.length) return null;
   return {
-    riderId: route.riderId,
-    version: route.version,
-    stops: route.stops.map(s => ({
-      orderId: s.orderId,
-      type: s.type,
-      sequence: s.sequence,
-      lat: s.type === 'PICKUP' ? s.order.restaurant.lat : s.order.dropLat,
-      lng: s.type === 'PICKUP' ? s.order.restaurant.lng : s.order.dropLng,
-    })),
+    riderId: rows[0].riderId,
+    version: rows[0].version,
+    stops: rows.map(({ orderId, type, sequence, lat, lng }) => ({ orderId, type, sequence, lat, lng })),
   };
 }

@@ -124,6 +124,10 @@ function start() {
     log.info('server.listening', { port: config.PORT });
   });
 
+  // Keep upstream proxy connections reusable between GPS and offer polls.
+  server.keepAliveTimeout = 65000;
+  server.headersTimeout = 66000;
+
   process.once('SIGTERM', () => {
     void shutdown('SIGTERM', 0);
   });

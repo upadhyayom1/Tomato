@@ -1,8 +1,47 @@
 import { PrismaPg } from '@prisma/adapter-pg';
-import { PrismaClient } from '@prisma/client';
+import { Prisma, PrismaClient } from '@prisma/client';
 import pg from 'pg';
 import { classifyErrorCode, log } from '../../logger.js';
 import { withTimeout } from '../timeouts.js';
+
+// Keep Prisma's parameterized SQL templates, but send the high-volume
+// statements directly through its existing node-postgres pool. This avoids
+// compiling an ORM query for each individual lock, counter and state change.
+function sqlFor(connection) {
+  return async (strings, ...values) => {
+    const statement = Prisma.sql(strings, ...values);
+    const result = await connection.query(statement.text, statement.values);
+    return result.rows;
+  };
+}
+
+function sqlExtension(pool) {
+  return {
+    name: 'pooledSql',
+    client: {
+      sql: sqlFor(pool),
+      async sqlTransaction(work) {
+        const client = await pool.connect();
+        let discard = false;
+        try {
+          await client.query("BEGIN; SET LOCAL statement_timeout = '15s'; SET LOCAL idle_in_transaction_session_timeout = '15s'");
+          const result = await work({ sql: sqlFor(client) });
+          await client.query('COMMIT');
+          return result;
+        } catch (error) {
+          try {
+            await client.query('ROLLBACK');
+          } catch {
+            discard = true;
+          }
+          throw error;
+        } finally {
+          client.release(discard);
+        }
+      },
+    },
+  };
+}
 
 function shouldSetUtcStartupOption(connectionString) {
   try {
@@ -57,7 +96,7 @@ export function createDatabase({
   });
 
   const adapter = new PrismaPg(pool);
-  const prisma = new PrismaClient({ adapter, transactionOptions: { maxWait: 5000, timeout: 15000 } });
+  const prisma = new PrismaClient({ adapter, transactionOptions: { maxWait: 5000, timeout: 15000 } }).$extends(sqlExtension(pool));
 
   return {
     prisma,

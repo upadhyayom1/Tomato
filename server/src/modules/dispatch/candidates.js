@@ -79,10 +79,10 @@ export async function selectEligibleRiders({
     }
 
     if (batchCandidates.length > 0) {
-      const capacities = await prisma.rider.findMany({
-        where: { id: { in: batchCandidates.map(c => c.riderId) } },
-        select: { id: true, capacity: true, reserved: true, active: true },
-      });
+      const ids = batchCandidates.map(c => c.riderId);
+      const capacities = await prisma.sql`
+        SELECT id, capacity, reserved, active FROM "Rider" WHERE id = ANY(${ids}::uuid[])
+      `;
       const capacityById = new Map(capacities.map(row => [row.id, row]));
 
       for (const candidate of batchCandidates) {
@@ -237,10 +237,9 @@ export async function findEligibleRidersForOrder({
   nowMs,
 }) {
   // Fetch pickup coordinates and search candidates outside database row locks.
-  const restaurant = await prisma.restaurant.findUnique({
-    where: { id: restaurantId },
-    select: { lat: true, lng: true },
-  });
+  const [restaurant] = await prisma.sql`
+    SELECT lat, lng FROM "Restaurant" WHERE id = ${restaurantId}::uuid
+  `;
   if (!restaurant) {
     return { outcome: 'skipped', reason: 'RESTAURANT_NOT_FOUND' };
   }

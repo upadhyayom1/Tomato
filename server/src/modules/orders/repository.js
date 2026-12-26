@@ -1,30 +1,23 @@
 import { orderAccessWhere } from '../auth/authorization.js';
 
-export function findRestaurantById(db, restaurantId) {
-  return db.restaurant.findUnique({
-    where: { id: restaurantId },
-    select: { id: true, lat: true, lng: true },
-  });
+export async function findRestaurantById(tx, restaurantId) {
+  const [row] = await tx.sql`SELECT id FROM "Restaurant" WHERE id = ${restaurantId}::uuid`;
+  return row;
 }
 
-export function findMenuItemsByIds(db, menuItemIds) {
-  return db.menuItem.findMany({
-    where: { id: { in: menuItemIds } },
-    select: { id: true, restaurantId: true, name: true, price: true },
-  });
+export function findMenuItemsByIds(tx, menuItemIds) {
+  return tx.sql`
+    SELECT id, "restaurantId", name, price FROM "MenuItem"
+    WHERE id = ANY(${menuItemIds}::uuid[])
+  `;
 }
 
-export function findIdempotencyRecord(db, { customerId, key }) {
-  return db.idempotencyRecord.findUnique({
-    where: {
-      customerId_key: { customerId, key },
-    },
-    select: {
-      fingerprint: true,
-      response: true,
-      orderId: true,
-    },
-  });
+export async function findIdempotencyRecord(db, { customerId, key }) {
+  const [row] = await db.sql`
+    SELECT fingerprint, response, "orderId" FROM "IdempotencyRecord"
+    WHERE "customerId" = ${customerId}::uuid AND key = ${key}
+  `;
+  return row;
 }
 
 export async function createOrderRecords(
@@ -33,7 +26,7 @@ export async function createOrderRecords(
 ) {
   // Insert the order and its dependent records in one round trip. The
   // idempotency record below remains in this same transaction.
-  const [order] = await tx.$queryRaw`
+  const [order] = await tx.sql`
     WITH placed AS (
       INSERT INTO "Order" (id, "customerId", "restaurantId", "dropLat", "dropLng", total)
       VALUES (gen_random_uuid(), ${customerId}::uuid, ${restaurantId}::uuid,
@@ -57,15 +50,11 @@ export async function createOrderRecords(
 
   if (idempotencyKey && fingerprint && buildResponse) {
     const response = buildResponse(created);
-    await tx.idempotencyRecord.create({
-      data: {
-        customerId,
-        key: idempotencyKey,
-        fingerprint,
-        response,
-        orderId: order.id,
-      },
-    });
+    await tx.sql`
+      INSERT INTO "IdempotencyRecord" ("customerId", key, fingerprint, response, "orderId")
+      VALUES (${customerId}::uuid, ${idempotencyKey}, ${fingerprint},
+              ${JSON.stringify(response)}::jsonb, ${order.id}::uuid)
+    `;
     return { ...created, response };
   }
 
@@ -118,7 +107,7 @@ export function findOrderExists(db, orderId) {
 // Serialize order writers while allowing FK checks from a sibling route's
 // stop inserts. FOR UPDATE can deadlock those checks against the rider lock.
 export async function lockOrderForTransition(tx, orderId) {
-  const rows = await tx.$queryRaw`
+  const rows = await tx.sql`
     SELECT id, "customerId", "restaurantId", total, status
     FROM "Order"
     WHERE id = ${orderId}::uuid
@@ -128,7 +117,7 @@ export async function lockOrderForTransition(tx, orderId) {
 }
 
 export async function lockPaymentForOrder(tx, orderId) {
-  const rows = await tx.$queryRaw`
+  const rows = await tx.sql`
     SELECT "orderId", status
     FROM "Payment"
     WHERE "orderId" = ${orderId}::uuid
@@ -137,32 +126,33 @@ export async function lockPaymentForOrder(tx, orderId) {
   return rows[0] ?? null;
 }
 
-export function findActiveAssignmentForOrder(tx, orderId) {
-  return tx.assignment.findFirst({
-    where: { orderId, releasedAt: null },
-    select: { offerId: true, orderId: true, riderId: true },
-  });
+export async function findActiveAssignmentForOrder(tx, orderId) {
+  const [row] = await tx.sql`
+    SELECT "offerId", "orderId", "riderId" FROM "Assignment"
+    WHERE "orderId" = ${orderId}::uuid AND "releasedAt" IS NULL
+  `;
+  return row;
 }
 
-export function findLatestAssignmentForOrder(tx, orderId) {
-  return tx.assignment.findFirst({
-    where: { orderId },
-    orderBy: [{ assignedAt: 'desc' }, { offerId: 'desc' }],
-    select: { offerId: true, orderId: true, riderId: true, releasedAt: true },
-  });
+export async function findLatestAssignmentForOrder(tx, orderId) {
+  const [row] = await tx.sql`
+    SELECT "offerId", "orderId", "riderId", "releasedAt" FROM "Assignment"
+    WHERE "orderId" = ${orderId}::uuid ORDER BY "assignedAt" DESC, "offerId" DESC LIMIT 1
+  `;
+  return row;
 }
 
-export function findPendingOfferMetaForOrder(tx, orderId) {
-  return tx.offer.findFirst({
-    where: { orderId, status: 'PENDING' },
-    select: { id: true, riderId: true },
-  });
+export async function findPendingOfferMetaForOrder(tx, orderId) {
+  const [row] = await tx.sql`
+    SELECT id, "riderId" FROM "Offer" WHERE "orderId" = ${orderId}::uuid AND status = 'PENDING'
+  `;
+  return row;
 }
 
 export async function lockRidersInOrder(tx, riderIds) {
   const uniqueSorted = [...new Set(riderIds)].sort();
   if (uniqueSorted.length === 0) return [];
-  return tx.$queryRaw`
+  return tx.sql`
     SELECT id, reserved, active
     FROM "Rider"
     WHERE id = ANY(${uniqueSorted}::uuid[])
@@ -172,14 +162,14 @@ export async function lockRidersInOrder(tx, riderIds) {
 }
 
 export async function releaseActiveAssignment(tx, { offerId, riderId }) {
-  const released = await tx.$queryRaw`
+  const released = await tx.sql`
     UPDATE "Assignment"
     SET "releasedAt" = clock_timestamp()
     WHERE "offerId" = ${offerId}::uuid AND "releasedAt" IS NULL
     RETURNING "offerId"
   `;
   if (released.length === 1) {
-    const updatedRiders = await tx.$queryRaw`
+    const updatedRiders = await tx.sql`
       UPDATE "Rider"
       SET active = active - 1
       WHERE id = ${riderId}::uuid AND active > 0
@@ -194,7 +184,7 @@ export async function releaseActiveAssignment(tx, { offerId, riderId }) {
 }
 
 export async function cancelPendingOfferAndReleaseSlot(tx, { offerId, riderId }) {
-  const locked = await tx.$queryRaw`
+  const locked = await tx.sql`
     SELECT id, status
     FROM "Offer"
     WHERE id = ${offerId}::uuid
@@ -202,12 +192,12 @@ export async function cancelPendingOfferAndReleaseSlot(tx, { offerId, riderId })
   `;
   if (!locked[0] || locked[0].status !== 'PENDING') return false;
 
-  await tx.$queryRaw`
+  await tx.sql`
     UPDATE "Offer"
     SET status = 'CANCELLED'
     WHERE id = ${offerId}::uuid AND status = 'PENDING'
   `;
-  const updatedRiders = await tx.$queryRaw`
+  const updatedRiders = await tx.sql`
     UPDATE "Rider"
     SET reserved = reserved - 1
     WHERE id = ${riderId}::uuid AND reserved > 0
@@ -223,7 +213,7 @@ export async function applyOrderStatusTransition(tx, { orderId, previousStatus, 
   // Order is already locked and authorized. Derive history and the
   // outbox payload from the updated row, using the same timestamp for both.
   const eventType = nextStatus === 'READY' ? 'ORDER_READY' : 'ORDER_STATUS_CHANGED';
-  const [result] = await tx.$queryRaw`
+  const [result] = await tx.sql`
     WITH changed AS (
       UPDATE "Order" SET status = ${nextStatus}::"OrderStatus"
       WHERE id = ${orderId}::uuid

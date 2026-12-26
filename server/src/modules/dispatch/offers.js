@@ -22,16 +22,7 @@ import {
 export const DEFAULT_OFFER_TTL_SECONDS = 30;
 
 function isPendingOfferConflict(err) {
-  if (err?.code !== 'P2002') return false;
-  const meta = err.meta ?? {};
-  const target = meta.target;
-  if (typeof target === 'string' && target === 'one_pending_offer') return true;
-  const adapterCause = meta.driverAdapterError?.cause;
-  if (adapterCause?.constraint === 'one_pending_offer') return true;
-  if (typeof adapterCause?.originalMessage === 'string') {
-    return adapterCause.originalMessage.includes('one_pending_offer');
-  }
-  return false;
+  return err?.code === '23505' && err.constraint === 'one_pending_offer';
 }
 
 export async function reserveRiderAndCreateOffer({
@@ -45,9 +36,9 @@ export async function reserveRiderAndCreateOffer({
   excludedRiderIds = [],
 }) {
   try {
-    return await prisma.$transaction(async tx => {
+    return await prisma.sqlTransaction(async tx => {
       // Global lock order: Order first, then Rider.
-      const orderRows = await tx.$queryRaw`
+      const orderRows = await tx.sql`
         SELECT o.id, o.status, o."dropLat", o."dropLng", r.lat AS "pickupLat", r.lng AS "pickupLng"
         FROM "Order" o
         JOIN "Restaurant" r ON r.id = o."restaurantId"
@@ -62,7 +53,7 @@ export async function reserveRiderAndCreateOffer({
         return { created: false, terminal: true, reason: 'ORDER_NOT_READY', status: order.status };
       }
 
-      const riderRows = await tx.$queryRaw`
+      const riderRows = await tx.sql`
         SELECT id, capacity, reserved, active
         FROM "Rider"
         WHERE id = ${riderId}::uuid
@@ -73,7 +64,7 @@ export async function reserveRiderAndCreateOffer({
         return { created: false, retryNextCandidate: true, reason: 'RIDER_NOT_FOUND' };
       }
 
-      const [blocked] = await tx.$queryRaw`
+      const [blocked] = await tx.sql`
         SELECT EXISTS (
           SELECT 1 FROM "Assignment" WHERE "orderId" = ${orderId}::uuid AND "releasedAt" IS NULL
         ) AS assigned, EXISTS (
@@ -118,7 +109,7 @@ export async function reserveRiderAndCreateOffer({
         }
       }
 
-      const updatedRiders = await tx.$queryRaw`
+      const updatedRiders = await tx.sql`
         UPDATE "Rider"
         SET reserved = reserved + 1
         WHERE id = ${riderId}::uuid
@@ -131,7 +122,7 @@ export async function reserveRiderAndCreateOffer({
 
       const offerId = randomUUID();
       // Compute createdAt and expiresAt from one fresh database clock_timestamp() after lock wait.
-      const offerRows = await tx.$queryRaw`
+      const offerRows = await tx.sql`
         WITH ts AS (SELECT clock_timestamp() AS t)
         INSERT INTO "Offer" (id, "orderId", "riderId", status, "createdAt", "expiresAt")
         SELECT
@@ -162,7 +153,7 @@ export async function reserveRiderAndCreateOffer({
         excluded_rider_ids: nextExcluded,
       });
 
-      await tx.$queryRaw`
+      await tx.sql`
         INSERT INTO "OutboxEvent" (id, "orderId", type, payload, "availableAt")
         VALUES (
           gen_random_uuid(),
@@ -382,7 +373,8 @@ function presentOffers(rows, includeExpiry) {
 }
 
 async function readPendingOffers(prisma, ids) {
-  return prisma.$queryRaw`
+  const sql = prisma.sql ?? prisma.$queryRaw.bind(prisma);
+  return sql`
     SELECT "riderId", id AS offer_id, "orderId" AS order_id, "expiresAt"
     FROM "Offer"
     WHERE "riderId" = ANY(${ids}::uuid[])
@@ -421,15 +413,7 @@ export function createOfferInbox(prisma) {
 }
 
 function isActiveAssignmentConflict(err) {
-  if (err?.code !== 'P2002') return false;
-  const meta = err.meta ?? {};
-  if (meta.target === 'one_active_assignment') return true;
-  const adapterCause = meta.driverAdapterError?.cause;
-  if (adapterCause?.constraint === 'one_active_assignment') return true;
-  if (typeof adapterCause?.originalMessage === 'string') {
-    return adapterCause.originalMessage.includes('one_active_assignment');
-  }
-  return false;
+  return err?.code === '23505' && err.constraint === 'one_active_assignment';
 }
 
 export async function acceptOffer({ prisma, riderId, offerId, redis = null, city = DEFAULT_CITY, batching = {} }) {
@@ -439,17 +423,16 @@ export async function acceptOffer({ prisma, riderId, offerId, redis = null, city
     : null;
 
   try {
-    return await prisma.$transaction(async tx => {
-      const lookup = await tx.offer.findUnique({
-        where: { id: offerId },
-        select: { id: true, orderId: true, riderId: true },
-      });
+    return await prisma.sqlTransaction(async tx => {
+      const [lookup] = await tx.sql`
+        SELECT "orderId", "riderId" FROM "Offer" WHERE id = ${offerId}::uuid
+      `;
       if (!lookup) {
         throw AppError.notFound('NOT_FOUND', 'Offer not found');
       }
 
       // Global lock order: Order -> Rider -> Offer.
-      const orderRows = await tx.$queryRaw`
+      const orderRows = await tx.sql`
         SELECT o.id, o.status, o."dropLat", o."dropLng", r.lat AS "pickupLat", r.lng AS "pickupLng"
         FROM "Order" o
         JOIN "Restaurant" r ON r.id = o."restaurantId"
@@ -461,7 +444,7 @@ export async function acceptOffer({ prisma, riderId, offerId, redis = null, city
         throw AppError.notFound('NOT_FOUND', 'Order not found');
       }
 
-      const riderRows = await tx.$queryRaw`
+      const riderRows = await tx.sql`
         SELECT id, reserved, active, capacity
         FROM "Rider"
         WHERE id = ${lookup.riderId}::uuid
@@ -473,7 +456,7 @@ export async function acceptOffer({ prisma, riderId, offerId, redis = null, city
       }
 
       // Use PostgreSQL clock_timestamp() after acquiring locks so waits never extend the deadline.
-      const offerRows = await tx.$queryRaw`
+      const offerRows = await tx.sql`
         SELECT
           id,
           "orderId",
@@ -512,10 +495,9 @@ export async function acceptOffer({ prisma, riderId, offerId, redis = null, city
         throw AppError.conflict('ORDER_NOT_READY', 'Order is not ready for assignment.');
       }
 
-      const existingAssignment = await tx.assignment.findFirst({
-        where: { orderId: order.id, releasedAt: null },
-        select: { offerId: true },
-      });
+      const [existingAssignment] = await tx.sql`
+        SELECT 1 FROM "Assignment" WHERE "orderId" = ${order.id}::uuid AND "releasedAt" IS NULL
+      `;
       if (existingAssignment) {
         throw AppError.conflict('ALREADY_ASSIGNED', 'Order already has an active assignment.');
       }
@@ -543,7 +525,7 @@ export async function acceptOffer({ prisma, riderId, offerId, redis = null, city
         );
       }
 
-      const updatedOffers = await tx.$queryRaw`
+      const updatedOffers = await tx.sql`
         UPDATE "Offer"
         SET status = 'ACCEPTED'
         WHERE id = ${offer.id}::uuid AND status = 'PENDING'
@@ -553,7 +535,7 @@ export async function acceptOffer({ prisma, riderId, offerId, redis = null, city
         throw AppError.conflict('OFFER_NOT_PENDING', 'This offer is no longer available.');
       }
 
-      const updatedRiders = await tx.$queryRaw`
+      const updatedRiders = await tx.sql`
         UPDATE "Rider"
         SET reserved = reserved - 1,
             active = active + 1
@@ -564,7 +546,7 @@ export async function acceptOffer({ prisma, riderId, offerId, redis = null, city
         throw new Error('RESERVATION_COUNTER_UNDERFLOW');
       }
 
-      const assignmentRows = await tx.$queryRaw`
+      const assignmentRows = await tx.sql`
         INSERT INTO "Assignment" ("offerId", "orderId", "riderId", "assignedAt")
         VALUES (${offer.id}::uuid, ${order.id}::uuid, ${offer.riderId}::uuid, clock_timestamp())
         RETURNING "assignedAt"
@@ -576,22 +558,20 @@ export async function acceptOffer({ prisma, riderId, offerId, redis = null, city
         stops: routePlan.stops,
       });
 
-      await tx.outboxEvent.create({
-        data: {
-          orderId: order.id,
-          type: 'ORDER_ASSIGNED',
-          payload: {
-            order_id: order.id,
-            offer_id: offer.id,
-            rider_id: offer.riderId,
-            status: 'READY',
-            batched: routePlan.batched,
-            route_version: routeMeta.version,
-            added_delay_seconds: routePlan.addedDelaySeconds,
-            occurred_at: assignedAt.toISOString(),
-          },
-        },
-      });
+      const payload = {
+        order_id: order.id,
+        offer_id: offer.id,
+        rider_id: offer.riderId,
+        status: 'READY',
+        batched: routePlan.batched,
+        route_version: routeMeta.version,
+        added_delay_seconds: routePlan.addedDelaySeconds,
+        occurred_at: assignedAt.toISOString(),
+      };
+      await tx.sql`
+        INSERT INTO "OutboxEvent" (id, "orderId", type, payload)
+        VALUES (gen_random_uuid(), ${order.id}::uuid, 'ORDER_ASSIGNED', ${JSON.stringify(payload)}::jsonb)
+      `;
 
       // Accepting an offer keeps the order READY until physical pickup.
       return {

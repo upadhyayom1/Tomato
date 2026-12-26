@@ -36,7 +36,11 @@ export function createTokenService({
     throw new Error('JWT_TTL_SECONDS must be an integer between 1 and 86400');
   }
 
-  const key = new TextEncoder().encode(secret);
+  // Import once per service, while still verifying every token and expiry.
+  const key = crypto.subtle.importKey(
+    'raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' },
+    false, ['sign', 'verify'],
+  );
 
   return {
     issuer,
@@ -64,7 +68,7 @@ export function createTokenService({
         .setAudience(audience)
         .setIssuedAt(issuedAt)
         .setExpirationTime(issuedAt + effectiveTtl)
-        .sign(key);
+        .sign(await key);
     },
 
     async verifyToken(token, { currentDate } = {}) {
@@ -74,7 +78,7 @@ export function createTokenService({
 
       let verified;
       try {
-        verified = await jwtVerify(token, key, {
+        verified = await jwtVerify(token, await key, {
           algorithms: [JWT_ALGORITHM],
           issuer,
           audience,

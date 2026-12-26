@@ -1,5 +1,9 @@
 // Explicit allowlist of known runtime error codes so raw messages never enter logs.
 const KNOWN_ERROR_CODES = new Map([
+  ['23505', 'DATABASE_UNIQUE_CONFLICT'],
+  ['57014', 'DATABASE_QUERY_CANCELLED'],
+  ['40P01', 'DATABASE_DEADLOCK'],
+  ['40001', 'DATABASE_WRITE_CONFLICT'],
   ['P2024', 'DATABASE_POOL_TIMEOUT'],
   ['P2028', 'DATABASE_TRANSACTION_ERROR'],
   ['P2034', 'DATABASE_WRITE_CONFLICT'],

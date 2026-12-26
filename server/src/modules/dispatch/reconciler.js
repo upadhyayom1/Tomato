@@ -8,10 +8,9 @@ export async function expireSingleOffer(
 ) {
   // Most expiry jobs are for already accepted offers. Terminal states
   // never return to PENDING. Still recheck pending offers under all locks.
-  const candidate = await prisma.offer.findUnique({
-    where: { id: offerId },
-    select: { orderId: true, riderId: true, status: true },
-  });
+  const [candidate] = await prisma.sql`
+    SELECT "orderId", "riderId", status FROM "Offer" WHERE id = ${offerId}::uuid
+  `;
   if (!candidate) return { expired: false, reason: 'OFFER_NOT_FOUND' };
   if (candidate.status !== 'PENDING') {
     return { expired: false, reason: 'OFFER_NOT_PENDING', status: candidate.status };

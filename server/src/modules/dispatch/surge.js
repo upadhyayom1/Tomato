@@ -122,7 +122,7 @@ export function decideSurgeState({
 }
 
 export async function countWaitingReadyOrdersInArea(prisma, bounds) {
-  const rows = await prisma.$queryRaw`
+  const rows = await prisma.sql`
     SELECT COUNT(*)::int AS count
     FROM "Order" o
     JOIN "Restaurant" r ON r.id = o."restaurantId"
@@ -169,7 +169,7 @@ export async function countAvailableSlotsInArea({
   if (online.length === 0) return 0;
 
   const ids = online.map(candidate => candidate.riderId);
-  const [supply] = await prisma.$queryRaw`
+  const [supply] = await prisma.sql`
     SELECT COALESCE(SUM(GREATEST(0, capacity - reserved - active)), 0)::int AS slots
     FROM "Rider" WHERE id = ANY(${ids}::uuid[])
   `;

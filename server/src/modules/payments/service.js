@@ -11,6 +11,7 @@ function duplicateEventError() {
 }
 
 export function isDuplicatePaymentEventError(err) {
+  if (err?.code === '23505') return err.constraint === 'PaymentEvent_pkey';
   if (err?.code !== 'P2002') return false;
 
   const meta = err.meta ?? {};
@@ -39,7 +40,7 @@ export function isDuplicatePaymentEventError(err) {
 
 export async function processPaymentSucceededEvent({ prisma, event }) {
   try {
-    return await prisma.$transaction(async tx => {
+    return await prisma.sqlTransaction(async tx => {
       // Follow global lock order: Order first, then Payment.
       const order = await lockOrderForPayment(tx, event.orderId);
       if (!order) {

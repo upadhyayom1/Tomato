@@ -20,23 +20,15 @@ function formatSseEvent(eventName, data) {
   return `event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`;
 }
 
-async function loadOrderSnapshot(prisma, orderId) {
-  return prisma.order.findUnique({
-    where: { id: orderId },
-    select: {
-      id: true,
-      customerId: true,
-      status: true,
-      dropLat: true,
-      dropLng: true,
-      restaurant: { select: { lat: true, lng: true } },
-      offers: {
-        where: { assignment: { is: { releasedAt: null } } },
-        take: 1,
-        select: { riderId: true },
-      },
-    },
-  });
+async function loadOrderSnapshot(prisma, orderId, customerId) {
+  const [row] = await prisma.sql`
+    SELECT o.status, o."dropLat", o."dropLng", k.lat, k.lng, a."riderId"
+    FROM "Order" o
+    JOIN "Restaurant" k ON k.id = o."restaurantId"
+    LEFT JOIN "Assignment" a ON a."orderId" = o.id AND a."releasedAt" IS NULL
+    WHERE o.id = ${orderId}::uuid AND o."customerId" = ${customerId}::uuid
+  `;
+  return row;
 }
 
 export function createTrackingRouter({
@@ -204,7 +196,7 @@ export function createTrackingRouter({
       try {
         do {
           refreshQueued = false;
-          const latest = await loadOrderSnapshot(prisma, orderId);
+          const latest = await loadOrderSnapshot(prisma, orderId, req.actor.id);
           if (!latest || closed) {
             cleanup();
             if (!res.writableEnded) res.end();
@@ -213,7 +205,7 @@ export function createTrackingRouter({
 
           const statusChanged = !snapshot || snapshot.status !== latest.status;
           snapshot = latest;
-          const assignedRiderId = latest.offers?.[0]?.riderId ?? null;
+          const assignedRiderId = latest.riderId;
 
           if (TERMINAL_STATUSES.has(latest.status)) {
             terminal = true;
@@ -239,7 +231,7 @@ export function createTrackingRouter({
             if (location && location.fresh) {
               await emitRiderLocation({
                 orderStatus: latest.status,
-                pickup: latest.restaurant,
+                pickup: { lat: latest.lat, lng: latest.lng },
                 dropoff: { lat: latest.dropLat, lng: latest.dropLng },
                 location,
               });

@@ -14,7 +14,7 @@ export async function claimDueOutboxEvents(
   } = {},
 ) {
   // A single statement already holds row locks until the lease update commits.
-  return prisma.$queryRaw`
+  return prisma.sql`
     WITH candidates AS (
       SELECT id
       FROM "OutboxEvent"
@@ -41,7 +41,7 @@ export async function claimDueOutboxEvents(
 }
 
 export async function markOutboxEventPublished(prisma, { id, leaseUntilText }) {
-  const rows = await prisma.$queryRaw`
+  const rows = await prisma.sql`
     UPDATE "OutboxEvent"
     SET "publishedAt" = clock_timestamp(),
         "leaseUntil" = NULL
@@ -57,7 +57,7 @@ export async function releaseOutboxEventWithBackoff(
   prisma,
   { id, leaseUntilText, backoffSeconds = 5 },
 ) {
-  const rows = await prisma.$queryRaw`
+  const rows = await prisma.sql`
     UPDATE "OutboxEvent"
     SET "availableAt" = clock_timestamp() + make_interval(secs => ${backoffSeconds}),
         "leaseUntil" = NULL
