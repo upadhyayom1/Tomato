@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Send } from 'lucide-react';
 import type { Order, SupportMessage } from '../../types/domain';
 import { useAppStore } from '../../store/useAppStore';
@@ -26,6 +26,20 @@ export function OrderSupportDrawer({
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [messages, setMessages] = useState<SupportMessage[]>([]);
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const wasOpenRef = useRef(false);
+
+  useEffect(() => {
+    const justOpened = open && !wasOpenRef.current;
+    wasOpenRef.current = open;
+    if (!open || messages.length === 0) return;
+
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    const behavior: ScrollBehavior = justOpened || prefersReducedMotion ? 'auto' : 'smooth';
+    messagesEndRef.current?.scrollIntoView({ behavior, block: 'end' });
+  }, [open, messages, loading]);
 
   const answerFromOrderState = (question: string): SupportMessage => {
     const q = question.toLowerCase();
@@ -169,7 +183,11 @@ export function OrderSupportDrawer({
           </div>
         </div>
 
-        <div className="flex-1 space-y-3 overflow-y-auto mb-4">
+        <div
+          className="flex-1 min-h-0 space-y-3 overflow-y-auto mb-4 pr-1"
+          role="log"
+          aria-live="polite"
+        >
           {messages.length === 0 ? (
             <p className="text-xs text-[#737373] dark:text-[#A3A3A3]">
               Ask a question above to inspect live status, rider assignment, ETA, and recorded delay evidence from your order.
@@ -198,6 +216,7 @@ export function OrderSupportDrawer({
           {loading && (
             <p className="text-xs text-[#737373] dark:text-[#A3A3A3]">Checking order details…</p>
           )}
+          <div ref={messagesEndRef} aria-hidden="true" />
         </div>
 
         <form
